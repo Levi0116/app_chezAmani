@@ -8,6 +8,10 @@ Format : `majeure.mineure.correctif` (section 9.1 du cahier des charges). La ver
 - **Addition imprimée automatiquement** au poste de caisse dès que la serveuse la demande : toutes les consommations de la table, regroupées par article (« 5 × Flag »), couverts, heure d'arrivée, total « À PAYER », mention « Ce document n'est pas une facture ». Bouton « Imprimer / Réimprimer l'addition » (la réimpression est marquée).
 - **Facture imprimée après le paiement** : numéro, date, table, serveuse, caissier, détail, sous-total, remise, TVA, total, **moyen de paiement**, référence de transaction, montant reçu, monnaie rendue, tampon « PAYÉE ». Le duplicata reprend le moyen de paiement.
 - **Moyens de paiement** : Espèces, Orange Money, Moov Money, Wave, Carte bancaire. Hors espèces : montant exact, référence facultative, rien à rendre.
+- **Caisse sur ordinateur, tablette ou téléphone** : réglage « Imprimante » propre à chaque appareil (icône imprimante de l'en-tête). Ordinateur : addition imprimée toute seule. Tablette / téléphone : fenêtre « Addition demandée · Table X → Imprimer l'addition » (le système demande toujours un geste pour imprimer). « Pas d'imprimante ici » : simple alerte. Ticket d'essai.
+- Impression fiable sur Android, iPhone et iPad : seul le ticket sort sur le papier (plus l'écran entier).
+- **Largeur du papier automatique** : addition et facture prennent la largeur du rouleau de l'imprimante, 58 mm comme 80 mm ; largeur forçable à 58 ou 80 mm si besoin.
+- Écran caisse adapté au téléphone (en-tête, caisse fermée, boutons).
 - Clôture : seules les espèces sont attendues dans le tiroir (« Espèces attendues ») ; la part Mobile Money / carte est affichée à part.
 
 ### Hébergement

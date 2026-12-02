@@ -7,26 +7,41 @@ import '../models/modeles.dart';
 String _e(String s) =>
     s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-const _style = '''
-@page { size: 80mm auto; margin: 0; }
+/// Largeur du rouleau de CE poste, réglée dans « Imprimante » :
+/// 0 = automatique (le ticket prend la largeur du papier de l'imprimante,
+/// 58 ou 80 mm), sinon 58 ou 80 pour la forcer.
+int largeurTicketMm = 0;
+
+String get _style {
+  final auto = largeurTicketMm == 0;
+  // En automatique, mise en page prévue pour tenir dès 58 mm et s'élargir.
+  final petit = auto || largeurTicketMm < 70;
+  final marge = petit ? 2 : 4;
+  final base = auto ? 11 : (petit ? 10.5 : 12);
+  final page = auto ? '@page { margin: 0; }' : '@page { size: ${largeurTicketMm}mm auto; margin: 0; }';
+  final largeur = auto ? 'width: 100%; max-width: 80mm;' : 'width: ${largeurTicketMm}mm;';
+  return '''
+$page
 * { box-sizing: border-box; }
-body { width: 80mm; margin: 0; padding: 3mm 4mm; font-family: 'Courier New', monospace;
-  font-size: 12px; line-height: 1.35; color: #000; }
+body { $largeur margin: 0; padding: 3mm ${marge}mm; font-family: 'Courier New', monospace;
+  font-size: ${base}px; line-height: 1.35; color: #000; }
 .c { text-align: center; } .b { font-weight: bold; }
-.nom { font-size: 16px; font-weight: bold; }
-.logo { max-width: 40mm; max-height: 20mm; }
+.nom { font-size: ${petit ? 14 : 16}px; font-weight: bold; }
+.logo { max-width: ${petit ? 30 : 40}mm; max-height: 20mm; }
 hr { border: none; border-top: 1px dashed #000; margin: 4px 0; }
 table { width: 100%; border-collapse: collapse; }
-td { vertical-align: top; padding: 1px 0; } td.r { text-align: right; white-space: nowrap; }
-.total td { font-size: 18px; font-weight: bold; padding-top: 4px; }
+td { vertical-align: top; padding: 1px 0; overflow-wrap: anywhere; }
+td.r { text-align: right; white-space: nowrap; padding-left: 2mm; }
+.total td { font-size: ${petit ? 15 : 18}px; font-weight: bold; padding-top: 4px; }
 .barre { text-decoration: line-through; }
-.dup { font-size: 16px; font-weight: bold; border: 2px solid #000; padding: 2px; margin: 4px 0; }
-.titre { font-size: 20px; font-weight: bold; letter-spacing: 3px; margin: 4px 0 2px; }
-.petit, small { font-size: 11px; }
+.dup { font-size: ${petit ? 14 : 16}px; font-weight: bold; border: 2px solid #000; padding: 2px; margin: 4px 0; }
+.titre { font-size: ${petit ? 17 : 20}px; font-weight: bold; letter-spacing: ${petit ? 2 : 3}px; margin: 4px 0 2px; }
+.petit, small { font-size: ${petit ? 9.5 : 11}px; }
 .art .th td { font-weight: bold; border-bottom: 1px solid #000; }
-.art td.q { width: 8mm; font-weight: bold; }
-.paye { font-size: 16px; font-weight: bold; border: 2px solid #000; padding: 3px; margin: 6px 12mm 0; }
+.art td.q { width: ${petit ? 6 : 8}mm; font-weight: bold; }
+.paye { font-size: ${petit ? 14 : 16}px; font-weight: bold; border: 2px solid #000; padding: 3px; margin: 6px ${petit ? 6 : 12}mm 0; }
 ''';
+}
 
 String _entete(Restaurant r) =>
     '''
@@ -172,6 +187,17 @@ String ticketAddition(
   );
   sb.write('<hr><div class="c b">Ce document n\'est pas une facture</div>');
   sb.write('<div class="c petit">La facture vous sera remise après le paiement.</div>');
+  return _page(sb.toString());
+}
+
+/// Ticket d'essai : vérifie l'imprimante et la largeur du papier.
+String ticketTest(Restaurant r) {
+  final sb = StringBuffer(_entete(r));
+  sb.write('<div class="c titre">TEST</div>');
+  sb.write('<div class="c">Papier ${largeurTicketMm == 0 ? 'automatique' : '$largeurTicketMm mm'}</div>');
+  sb.write('<div class="c">${dateHeure(DateTime.now())}</div><hr>');
+  sb.write('<table><tr><td>Si cette ligne tient</td><td class="r">12 500 F</td></tr></table>');
+  sb.write('<hr><div class="c b">L\'imprimante fonctionne</div>');
   return _page(sb.toString());
 }
 

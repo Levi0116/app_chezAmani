@@ -13,7 +13,9 @@ import '../services/caisse_service.dart';
 import '../services/commande_service.dart';
 import '../services/db.dart';
 import '../services/serveur_appareils.dart';
+import '../services/impression/reglages_impression.dart';
 import '../services/stock_service.dart';
+import '../services/ticket.dart';
 
 /// Remplacé au démarrage (main.dart) par l'accès au restaurant lié.
 final dbProvider = Provider<RestoDb>((ref) => throw UnimplementedError());
@@ -35,6 +37,26 @@ class UtilisateurConnecte extends Notifier<Employe?> {
 }
 
 final utilisateurProvider = NotifierProvider<UtilisateurConnecte, Employe?>(UtilisateurConnecte.new);
+
+/// Réglages d'impression de cet appareil (ordinateur, tablette, téléphone).
+class ReglagesImpressionNotifier extends Notifier<ReglagesImpression> {
+  @override
+  ReglagesImpression build() {
+    final r = ReglagesImpression.charger();
+    largeurTicketMm = r.largeurPapier;
+    return r;
+  }
+
+  void changer(ReglagesImpression r) {
+    r.enregistrer();
+    largeurTicketMm = r.largeurPapier;
+    state = r;
+  }
+}
+
+final reglagesImpressionProvider = NotifierProvider<ReglagesImpressionNotifier, ReglagesImpression>(
+  ReglagesImpressionNotifier.new,
+);
 
 final acteurProvider = Provider<Acteur?>((ref) {
   final e = ref.watch(utilisateurProvider);

@@ -104,11 +104,13 @@ class _PaveEncaissementState extends State<_PaveEncaissement> {
   ModePaiement _mode = ModePaiement.especes;
   final _reference = TextEditingController();
   final _focus = FocusNode();
+  final _focusReference = FocusNode();
 
   @override
   void dispose() {
     _focus.dispose();
     _reference.dispose();
+    _focusReference.dispose();
     super.dispose();
   }
 
@@ -183,15 +185,25 @@ class _PaveEncaissementState extends State<_PaveEncaissement> {
     final modes = widget.avecModes
         ? _Modes(
             mode: _mode,
-            onMode: (m) => setState(() {
-              _mode = m;
-              if (m.estEspeces) _focus.requestFocus();
-            }),
+            onMode: (m) {
+              setState(() => _mode = m);
+              // Espèces : clavier physique sur le pavé ; sinon, la référence.
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                (m.estEspeces ? _focus : _focusReference).requestFocus();
+              });
+            },
           )
         : null;
     final resume = _especes
         ? _Resume(aPayer: widget.aPayer, recu: _recu, monnaie: monnaie, partiel: widget.partiel)
-        : _ResumeSansEspeces(aPayer: widget.aPayer, mode: _mode, reference: _reference, onValider: _valider);
+        : _ResumeSansEspeces(
+            aPayer: widget.aPayer,
+            mode: _mode,
+            reference: _reference,
+            focus: _focusReference,
+            onValider: _valider,
+          );
     final billets = _Billets(aPayer: widget.aPayer, onAjouter: _ajouter, onPoser: _poser, onEffacer: () => _poser(0));
     final pave = _Pave(onChiffre: _chiffre, onEffacer: _effacerUn);
     final bouton = GradientActionButton(
@@ -635,8 +647,15 @@ class _ResumeSansEspeces extends StatelessWidget {
   final int aPayer;
   final ModePaiement mode;
   final TextEditingController reference;
+  final FocusNode focus;
   final VoidCallback onValider;
-  const _ResumeSansEspeces({required this.aPayer, required this.mode, required this.reference, required this.onValider});
+  const _ResumeSansEspeces({
+    required this.aPayer,
+    required this.mode,
+    required this.reference,
+    required this.focus,
+    required this.onValider,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -648,7 +667,7 @@ class _ResumeSansEspeces extends StatelessWidget {
         const SizedBox(height: 12),
         TextField(
           controller: reference,
-          autofocus: true,
+          focusNode: focus,
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => onValider(),
           decoration: InputDecoration(

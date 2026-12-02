@@ -60,37 +60,52 @@ class _CaisseFermee extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.pal;
+    final etroit = MediaQuery.sizeOf(context).width < 600;
+    final icone = Container(
+      width: 64,
+      height: 64,
+      decoration: BoxDecoration(color: p.occupee.withValues(alpha: 0.12), shape: BoxShape.circle),
+      child: Icon(Icons.lock_rounded, color: p.occupee, size: 30),
+    );
+    final textes = Column(
+      crossAxisAlignment: etroit ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Text('La caisse est fermée', style: AppTypo.titre(p.texte, taille: 22)),
+        Text(
+          'Comptez le fond de caisse pour commencer la journée et encaisser.',
+          textAlign: etroit ? TextAlign.center : TextAlign.start,
+          style: AppTypo.etiquette(p.texteSecondaire, taille: 14),
+        ),
+      ],
+    );
+    final bouton = GradientActionButton(
+      label: 'Ouvrir la caisse',
+      icone: Icons.lock_open_rounded,
+      onPressed: () => ouvrirCaisse(context, ref),
+    );
     return PanneauCaisse(
       padding: const EdgeInsets.all(24),
-      child: Row(
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(color: p.occupee.withValues(alpha: 0.12), shape: BoxShape.circle),
-            child: Icon(Icons.lock_rounded, color: p.occupee, size: 30),
-          ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      // Téléphone : éléments empilés ; tablette / ordinateur : sur une ligne.
+      child: etroit
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('La caisse est fermée', style: AppTypo.titre(p.texte, taille: 22)),
-                Text(
-                  'Comptez le fond de caisse pour commencer la journée et encaisser.',
-                  style: AppTypo.etiquette(p.texteSecondaire, taille: 14),
-                ),
+                Center(child: icone),
+                const SizedBox(height: 12),
+                textes,
+                const SizedBox(height: 16),
+                bouton,
+              ],
+            )
+          : Row(
+              children: [
+                icone,
+                const SizedBox(width: 18),
+                Expanded(child: textes),
+                const SizedBox(width: 12),
+                bouton,
               ],
             ),
-          ),
-          const SizedBox(width: 12),
-          GradientActionButton(
-            label: 'Ouvrir la caisse',
-            icone: Icons.lock_open_rounded,
-            onPressed: () => ouvrirCaisse(context, ref),
-          ),
-        ],
-      ),
     );
   }
 }

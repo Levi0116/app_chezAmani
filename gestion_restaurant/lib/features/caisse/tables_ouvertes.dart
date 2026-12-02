@@ -591,10 +591,8 @@ class _Actions extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: _BoutonSecondaire(
-                        icone: Icons.receipt_long_rounded,
-                        texte: s.nbImpressionsAddition > 0
-                            ? 'Réimprimer l’addition'
-                            : 'Imprimer l’addition',
+                        icone: Icons.print_rounded,
+                        texte: s.nbImpressionsAddition > 0 ? 'Réimprimer' : 'Addition',
                         onTap: r == null ? null : () => imprimerAddition(context, ref, s),
                       ),
                     ),

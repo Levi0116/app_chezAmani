@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/format.dart';
 import '../../models/modeles.dart';
+import '../../services/impression/reglages_impression.dart';
 import '../../state/providers.dart';
 import '../../theme/animated_widgets.dart';
 import '../../theme/app_theme.dart';
@@ -43,9 +47,15 @@ class _EcranCaisseState extends ConsumerState<EcranCaisse> {
   /// la même pendant que la synchronisation se fait.
   final _additionsImprimees = <String>{};
 
+  /// Additions en attente de confirmation (tablette / téléphone).
+  final _aConfirmer = <SessionTable>[];
+  bool _dialogueOuvert = false;
+
   @override
   void initState() {
     super.initState();
+    // Charge les réglages de l'appareil (largeur du papier des tickets).
+    ref.read(reglagesImpressionProvider);
     // Le poste de caisse imprime l'addition dès que la serveuse la demande
     // (pas l'écran caisse intégré dans l'espace administrateur).
     if (widget.avecBarre) {
@@ -57,10 +67,18 @@ class _EcranCaisseState extends ConsumerState<EcranCaisse> {
   }
 
   Future<void> _imprimerAdditionsDemandees(List<SessionTable> sessions) async {
+    final mode = ref.read(reglagesImpressionProvider).mode;
+    if (mode == ModeImpression.desactivee) return;
     for (final s in sessions) {
       if (s.statut != StatutSession.addition || s.additionImprimeeLe != null) continue;
       final cle = '${s.id}@${s.additionDemandeeLe?.millisecondsSinceEpoch}';
       if (!_additionsImprimees.add(cle)) continue;
+      if (mode == ModeImpression.confirmation) {
+        // Tablette / téléphone : pas d'impression silencieuse possible, la
+        // fenêtre d'impression du système demande de toute façon un geste.
+        _aConfirmer.add(s);
+        continue;
+      }
       try {
         final ok = await imprimerAddition(mounted ? context : null, ref, s);
         if (ok && mounted) {
@@ -71,6 +89,45 @@ class _EcranCaisseState extends ConsumerState<EcranCaisse> {
         _additionsImprimees.remove(cle);
       }
     }
+    unawaited(_confirmerSuivante());
+  }
+
+  /// Une fenêtre à la fois : « Addition demandée — Table 3 · Imprimer ».
+  Future<void> _confirmerSuivante() async {
+    if (_dialogueOuvert || _aConfirmer.isEmpty || !mounted) return;
+    _dialogueOuvert = true;
+    final s = _aConfirmer.removeAt(0);
+    final imprimerMaintenant = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = ctx.pal;
+        return AlertDialog(
+          icon: Icon(Icons.receipt_long_rounded, color: p.addition, size: 40),
+          title: Text('Addition demandée · Table ${s.numeroTable}'),
+          content: Text(
+            '${s.nomServeuse} demande l’addition (${fcfa(s.total)}).',
+            textAlign: TextAlign.center,
+            style: AppTypo.etiquette(p.texteSecondaire, taille: 15),
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Plus tard')),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.print_rounded),
+              label: const Text('Imprimer l’addition'),
+            ),
+          ],
+        );
+      },
+    );
+    if (imprimerMaintenant == true && mounted) {
+      // Lancée depuis le geste de la caissière : accepté par tous les navigateurs.
+      final frais = ref.read(sessionsEnCoursProvider).value?.where((x) => x.id == s.id).firstOrNull ?? s;
+      await imprimerAddition(context, ref, frais);
+    }
+    _dialogueOuvert = false;
+    unawaited(_confirmerSuivante());
   }
 
   @override
@@ -179,9 +236,9 @@ class _EnTeteCaisse extends ConsumerWidget {
               if (avecBarre) ...[
                 Hero(
                   tag: 'logo',
-                  child: LogoResto(nom: resto?.nom ?? '', taille: 52),
+                  child: LogoResto(nom: resto?.nom ?? '', taille: etroit ? 40 : 52),
                 ),
-                const SizedBox(width: 14),
+                SizedBox(width: etroit ? 10 : 14),
               ],
               if (!avecBarre) const Spacer(),
               if (avecBarre)
@@ -189,7 +246,13 @@ class _EnTeteCaisse extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Caisse', style: AppTypo.marque(p.texte, taille: 30)),
+                      Text(
+                        'Caisse',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.fade,
+                        style: AppTypo.marque(p.texte, taille: etroit ? 24 : 30),
+                      ),
                       Text(
                         resto?.nom ?? '',
                         overflow: TextOverflow.ellipsis,
@@ -199,8 +262,17 @@ class _EnTeteCaisse extends ConsumerWidget {
                   ),
                 ),
               if (!etroit) ...[indicateurs, const SizedBox(width: 14)],
+              if (avecBarre) ...[
+                IconButton(
+                  tooltip: 'Imprimante de cet appareil',
+                  visualDensity: etroit ? VisualDensity.compact : null,
+                  onPressed: () => reglerImprimante(context, ref),
+                  icon: Icon(Icons.print_rounded, color: p.texteSecondaire),
+                ),
+                const SizedBox(width: 4),
+              ],
               if (avecBarre) IndicateurConnexion(compact: etroit),
-              if (avecBarre && e != null) ...[const SizedBox(width: 10), _Utilisateur(nom: e.nom)],
+              if (avecBarre && e != null) ...[const SizedBox(width: 10), _Utilisateur(nom: e.nom, compact: etroit)],
             ],
           ),
           if (etroit) ...[const SizedBox(height: 12), indicateurs],
@@ -263,7 +335,8 @@ class _Indicateur extends StatelessWidget {
 
 class _Utilisateur extends ConsumerWidget {
   final String nom;
-  const _Utilisateur({required this.nom});
+  final bool compact;
+  const _Utilisateur({required this.nom, this.compact = false});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.pal;
@@ -279,7 +352,7 @@ class _Utilisateur extends ConsumerWidget {
         },
         child: Container(
           height: 52,
-          padding: const EdgeInsets.fromLTRB(6, 6, 14, 6),
+          padding: EdgeInsets.fromLTRB(6, 6, compact ? 10 : 14, 6),
           decoration: BoxDecoration(
             color: p.surface,
             borderRadius: BorderRadius.circular(30),
@@ -293,8 +366,10 @@ class _Utilisateur extends ConsumerWidget {
                 backgroundColor: identite.secondaire,
                 child: Text(nom.characters.first, style: AppTypo.titre(Colors.white, taille: 15)),
               ),
-              const SizedBox(width: 8),
-              Text(nom, style: AppTypo.etiquette(p.texte, taille: 15)),
+              if (!compact) ...[
+                const SizedBox(width: 8),
+                Text(nom, style: AppTypo.etiquette(p.texte, taille: 15)),
+              ],
               const SizedBox(width: 6),
               Icon(Icons.logout_rounded, size: 18, color: p.texteDiscret),
             ],

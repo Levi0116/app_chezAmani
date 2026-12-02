@@ -131,6 +131,23 @@ void main() {
     expect(jc.ecart, 0);
   });
 
+  test('largeur du papier : automatique (58 ou 80 mm selon l’imprimante) ou forcée', () async {
+    final r = await resto();
+    try {
+      largeurTicketMm = 0;
+      final auto = ticketTest(r);
+      expect(auto, contains('@page { margin: 0; }'));
+      expect(auto, contains('width: 100%; max-width: 80mm;'));
+      expect(auto, isNot(contains('size: 80mm')));
+      largeurTicketMm = 58;
+      expect(ticketTest(r), contains('size: 58mm auto'));
+      largeurTicketMm = 80;
+      expect(ticketTest(r), contains('size: 80mm auto'));
+    } finally {
+      largeurTicketMm = 0;
+    }
+  });
+
   testWidgets('pavé : paiement Wave avec référence, montant exact', (t) async {
     await t.binding.setSurfaceSize(const Size(1280, 900));
     late Future<Paiement?> resultat;

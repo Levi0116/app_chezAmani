@@ -5,7 +5,9 @@ import '../../core/calculs.dart';
 import '../../models/modeles.dart';
 import '../../services/impression/impression.dart';
 import '../../services/ticket.dart';
+import '../../services/impression/reglages_impression.dart';
 import '../../state/providers.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/commun.dart';
 import 'comptage.dart';
 
@@ -15,9 +17,92 @@ export '../../widgets/panneaux.dart';
 Future<void> imprimer(BuildContext context, String html) async {
   final ok = await imprimerHtml(html);
   if (!ok && context.mounted) {
-    afficherMessage(context, 'Impression disponible sur l’ordinateur de la caisse');
+    afficherMessage(context, 'Impression impossible sur cet appareil', erreur: true);
   }
 }
+
+/// Réglages de l'imprimante de CET appareil : la caisse peut être un
+/// ordinateur, une tablette ou un téléphone.
+Future<void> reglerImprimante(BuildContext context, WidgetRef ref) => showDialog<void>(
+  context: context,
+  builder: (ctx) => Consumer(
+    builder: (ctx, ref, _) {
+      final r = ref.watch(reglagesImpressionProvider);
+      final notif = ref.read(reglagesImpressionProvider.notifier);
+      final p = ctx.pal;
+      final mobile = estAppareilMobile();
+      return AlertDialog(
+        title: const Text('Imprimante de cet appareil'),
+        content: SizedBox(
+          width: 480,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Text('Quand la serveuse demande l’addition', style: AppTypo.etiquette(p.texteSecondaire)),
+              const SizedBox(height: 6),
+              RadioGroup<ModeImpression>(
+                groupValue: r.mode,
+                onChanged: (m) => notif.changer(r.copier(mode: m)),
+                child: Column(
+                  children: [
+                    for (final m in ModeImpression.values)
+                      RadioListTile<ModeImpression>(
+                        value: m,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(m.libelle),
+                        subtitle: Text(m.detail),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text('Largeur du papier', style: AppTypo.etiquette(p.texteSecondaire)),
+              const SizedBox(height: 8),
+              SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('Auto')),
+                  ButtonSegment(value: 58, label: Text('58 mm')),
+                  ButtonSegment(value: 80, label: Text('80 mm')),
+                ],
+                selected: {r.largeurPapier},
+                showSelectedIcon: false,
+                onSelectionChanged: (v) => notif.changer(r.copier(largeurPapier: v.first)),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                r.largeurPapier == 0
+                    ? 'Addition et facture prennent la largeur du rouleau de l’imprimante (58 ou 80 mm).'
+                    : 'Largeur forcée à ${r.largeurPapier} mm : à utiliser si l’imprimante coupe ou rétrécit le ticket.',
+                style: AppTypo.etiquette(p.texteSecondaire, taille: 13),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final resto = ref.read(restaurantProvider).value;
+                  if (resto != null) await imprimer(ctx, ticketTest(resto));
+                },
+                icon: const Icon(Icons.print_rounded),
+                label: const Text('Imprimer un ticket d’essai'),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                mobile
+                    ? 'Tablette ou téléphone : la fenêtre d’impression du système s’ouvre à chaque ticket. '
+                          'Android : jumelez l’imprimante en Bluetooth puis installez son service d’impression '
+                          '(application du fabricant ou RawBT) ; imprimante Wi-Fi : service Mopria. '
+                          'iPhone / iPad : imprimante compatible AirPrint.'
+                    : 'Ordinateur : lancez la caisse avec le raccourci Chrome « --kiosk-printing » pour que '
+                          'les tickets sortent sans fenêtre de confirmation, sur l’imprimante par défaut.',
+                style: AppTypo.etiquette(p.texteSecondaire, taille: 13),
+              ),
+            ],
+          ),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))],
+      );
+    },
+  ),
+);
 
 /// Imprime l'addition d'une table (toutes les consommations pas encore
 /// facturées) et la note sur la session. Appelée automatiquement quand la
@@ -43,7 +128,7 @@ Future<bool> imprimerAddition(BuildContext? context, WidgetRef ref, SessionTable
   final ok = await imprimerHtml(html);
   if (!ok) {
     if (context != null && context.mounted) {
-      afficherMessage(context, 'Impression disponible sur l’ordinateur de la caisse');
+      afficherMessage(context, 'Impression impossible sur cet appareil', erreur: true);
     }
     return false;
   }
