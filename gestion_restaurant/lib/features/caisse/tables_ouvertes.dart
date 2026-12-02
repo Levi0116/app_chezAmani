@@ -592,10 +592,10 @@ class _Actions extends ConsumerWidget {
                     Expanded(
                       child: _BoutonSecondaire(
                         icone: Icons.receipt_long_rounded,
-                        texte: 'Pré-addition',
-                        onTap: r == null
-                            ? null
-                            : () => imprimer(context, ticketPreAddition(r, s, aFacturer, totaux.total)),
+                        texte: s.nbImpressionsAddition > 0
+                            ? 'Réimprimer l’addition'
+                            : 'Imprimer l’addition',
+                        onTap: r == null ? null : () => imprimerAddition(context, ref, s),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -982,8 +982,12 @@ class CarteFacture extends ConsumerWidget {
                   onTap: resto == null
                       ? null
                       : () async {
-                          await ref.read(caisseServiceProvider).noterReimpression(acteur, f);
-                          if (context.mounted) await imprimer(context, ticketFacture(resto, f, duplicata: true));
+                          final caisse = ref.read(caisseServiceProvider);
+                          await caisse.noterReimpression(acteur, f);
+                          final paiement = await caisse.paiementDe(f);
+                          if (context.mounted) {
+                            await imprimer(context, ticketFacture(resto, f, duplicata: true, paiement: paiement));
+                          }
                         },
                 ),
               if (acteur.estAdmin && f.statut == StatutFacture.payee)
@@ -1001,23 +1005,36 @@ class CarteFacture extends ConsumerWidget {
       afficherMessage(context, 'Ouvrez d’abord la caisse (onglet Journée)', erreur: true);
       return;
     }
-    final recu = await demanderEncaissement(
+    final paiement = await demanderPaiement(
       context,
       aPayer: f.total,
       titre: 'Encaisser ${f.numero}',
       sousTitre: 'Table ${f.numeroTable}${f.partie != null ? ' · part ${f.partie}' : ''}',
     );
-    if (recu == null || !context.mounted) return;
+    if (paiement == null || !context.mounted) return;
     final caisse = ref.read(caisseServiceProvider);
     final monnaie = await essayer(
       context,
-      () => caisse.encaisser(caissier: ref.read(acteurProvider)!, facture: f, montantRecu: recu, journee: journee!),
+      () => caisse.encaisser(
+        caissier: ref.read(acteurProvider)!,
+        facture: f,
+        montantRecu: paiement.montantRecu,
+        journee: journee!,
+        mode: paiement.mode,
+        reference: paiement.reference,
+      ),
     );
     if (monnaie == null || !context.mounted) return;
     showStamp(context, 'PAYÉE');
-    afficherMessage(context, monnaie > 0 ? 'Rendre ${fcfa(monnaie)} au client' : 'Compte juste, rien à rendre');
+    afficherMessage(
+      context,
+      !paiement.mode.estEspeces
+          ? 'Payé par ${paiement.mode.libelle}'
+          : (monnaie > 0 ? 'Rendre ${fcfa(monnaie)} au client' : 'Compte juste, rien à rendre'),
+    );
+    // Facture finale imprimée après le paiement, avec le moyen de paiement.
     final payee = Facture.fromDoc(await ref.read(dbProvider).factures.doc(f.id).get());
-    if (context.mounted) await imprimer(context, ticketFacture(resto, payee));
+    if (context.mounted) await imprimer(context, ticketFacture(resto, payee, paiement: paiement));
   }
 
   Future<void> _ardoise(BuildContext context, WidgetRef ref, Restaurant resto) async {

@@ -1,3 +1,4 @@
+import '../core/calculs.dart';
 import '../core/format.dart';
 import '../models/modeles.dart';
 
@@ -20,6 +21,11 @@ td { vertical-align: top; padding: 1px 0; } td.r { text-align: right; white-spac
 .total td { font-size: 18px; font-weight: bold; padding-top: 4px; }
 .barre { text-decoration: line-through; }
 .dup { font-size: 16px; font-weight: bold; border: 2px solid #000; padding: 2px; margin: 4px 0; }
+.titre { font-size: 20px; font-weight: bold; letter-spacing: 3px; margin: 4px 0 2px; }
+.petit, small { font-size: 11px; }
+.art .th td { font-weight: bold; border-bottom: 1px solid #000; }
+.art td.q { width: 8mm; font-weight: bold; }
+.paye { font-size: 16px; font-weight: bold; border: 2px solid #000; padding: 3px; margin: 6px 12mm 0; }
 ''';
 
 String _entete(Restaurant r) =>
@@ -32,15 +38,39 @@ ${r.telephone.isNotEmpty ? '<div>Tél : ${_e(r.telephone)}</div>' : ''}
 ${r.mentionsFacture.isNotEmpty ? '<div>${_e(r.mentionsFacture)}</div>' : ''}
 </div><hr>''';
 
-String _lignes(List<LigneCommande> lignes) {
-  final sb = StringBuffer('<table>');
+/// Articles regroupés : 3 lignes « Brakina » saisies à des tours différents
+/// deviennent « 3 × Brakina », plus simple à vérifier pour le client.
+class _Groupe {
+  final String nom;
+  final int prixUnitaire;
+  final bool offert;
+  final bool annulee;
+  int quantite = 0;
+  _Groupe(this.nom, this.prixUnitaire, this.offert, this.annulee);
+  int get montant => annulee || offert ? 0 : quantite * prixUnitaire;
+}
+
+List<_Groupe> _regrouper(List<LigneCommande> lignes) {
+  final groupes = <String, _Groupe>{};
   for (final l in lignes) {
-    final cls = l.annulee ? ' class="barre"' : '';
-    final suffixe = l.annulee ? ' (annulé)' : (l.offert ? ' (offert)' : '');
+    final cle = '${l.nom}|${l.prixUnitaire}|${l.offert}|${l.annulee}';
+    groupes.putIfAbsent(cle, () => _Groupe(l.nom, l.prixUnitaire, l.offert, l.annulee)).quantite += l.quantite;
+  }
+  return groupes.values.toList();
+}
+
+int _nbArticles(List<LigneCommande> lignes) =>
+    lignes.where((l) => !l.annulee).fold(0, (s, l) => s + l.quantite);
+
+String _lignes(List<LigneCommande> lignes) {
+  final sb = StringBuffer('<table class="art"><tr class="th"><td>Qté</td><td>Désignation</td><td class="r">Montant</td></tr>');
+  for (final g in _regrouper(lignes)) {
+    final cls = g.annulee ? ' class="barre"' : '';
+    final suffixe = g.annulee ? ' (annulé)' : (g.offert ? ' (offert)' : '');
     sb.write(
-      '<tr$cls><td>${l.quantite} × ${_e(l.nom)}$suffixe'
-      '<br><small>${fcfa(l.prixUnitaire)}</small></td>'
-      '<td class="r">${fcfa(l.montant)}</td></tr>',
+      '<tr$cls><td class="q">${g.quantite}</td><td>${_e(g.nom)}$suffixe'
+      '<br><small>${g.quantite} × ${fcfa(g.prixUnitaire)}</small></td>'
+      '<td class="r">${g.offert && !g.annulee ? 'Offert' : fcfa(g.montant)}</td></tr>',
     );
   }
   sb.write('</table>');
@@ -50,18 +80,24 @@ String _lignes(List<LigneCommande> lignes) {
 String _page(String corps) =>
     '<!doctype html><html><head><meta charset="utf-8"><style>$_style</style></head><body>$corps</body></html>';
 
-/// Facture finale (ou duplicata).
-String ticketFacture(Restaurant r, Facture f, {bool duplicata = false}) {
+/// Facture finale (ou duplicata), remise au client APRÈS le paiement :
+/// numéro, détail, totaux, moyen de paiement, montant reçu, monnaie rendue.
+String ticketFacture(Restaurant r, Facture f, {bool duplicata = false, Paiement? paiement}) {
   final sb = StringBuffer(_entete(r));
   if (duplicata) sb.write('<div class="c dup">DUPLICATA</div>');
+  sb.write('<div class="c titre">FACTURE</div>');
   sb.write(
-    '<div class="b">Facture ${_e(f.numero)}'
-    '${f.partie != null ? ' (part ${f.partie})' : ''}</div>',
+    '<div class="c b">N° ${_e(f.numero)}'
+    '${f.partie != null ? ' (part ${f.partie})' : ''}</div><hr>',
   );
-  sb.write('<div>${dateHeure(f.date)}</div>');
-  sb.write('<div>Table : ${_e(f.numeroTable)}</div>');
-  sb.write('<div>Serveuse : ${_e(f.nomServeuse)} · Caisse : ${_e(f.nomCaissier)}</div><hr>');
+  sb.write('<table>');
+  sb.write('<tr><td>Date</td><td class="r">${dateHeure(f.date)}</td></tr>');
+  sb.write('<tr><td>Table</td><td class="r">${_e(f.numeroTable)}</td></tr>');
+  sb.write('<tr><td>Serveuse</td><td class="r">${_e(f.nomServeuse)}</td></tr>');
+  sb.write('<tr><td>Caisse</td><td class="r">${_e(f.nomCaissier)}</td></tr>');
+  sb.write('</table><hr>');
   sb.write(_lignes(f.lignes));
+  sb.write('<div class="petit">${_nbArticles(f.lignes)} article(s)</div>');
   sb.write('<hr><table>');
   sb.write('<tr><td>Sous-total</td><td class="r">${fcfa(f.sousTotal)}</td></tr>');
   if (f.remise > 0) {
@@ -78,27 +114,64 @@ String ticketFacture(Restaurant r, Facture f, {bool duplicata = false}) {
   }
   sb.write(
     '<tr class="total"><td>TOTAL${f.partie != null ? ' PART' : ''}</td>'
-    '<td class="r">${fcfa(f.total)}</td></tr>',
+    '<td class="r">${fcfa(f.total)}</td></tr></table>',
   );
   if (f.statut == StatutFacture.payee) {
+    final mode = paiement?.mode ?? ModePaiement.especes;
+    sb.write('<hr><div class="b">Règlement</div><table>');
+    sb.write('<tr><td>Moyen de paiement</td><td class="r b">${_e(mode.libelle)}</td></tr>');
+    if (paiement != null && paiement.reference.isNotEmpty) {
+      sb.write('<tr><td>Référence</td><td class="r">${_e(paiement.reference)}</td></tr>');
+    }
     sb.write('<tr><td>Montant reçu</td><td class="r">${fcfa(f.montantRecu)}</td></tr>');
     sb.write('<tr><td>Monnaie rendue</td><td class="r">${fcfa(f.monnaieRendue)}</td></tr>');
+    sb.write('</table><div class="c paye">PAYÉE</div>');
   } else if (f.statut == StatutFacture.credit) {
-    sb.write('<tr><td colspan="2" class="b">À CRÉDIT (ardoise)</td></tr>');
+    sb.write('<hr><div class="c paye">À CRÉDIT (ardoise)</div>');
   }
-  sb.write('</table><hr><div class="c">${_e(r.messageBasTicket)}</div>');
+  sb.write('<hr><div class="c">${_e(r.messageBasTicket)}</div>');
   return _page(sb.toString());
 }
 
-/// Pré-addition : « à titre indicatif », sans numéro de facture.
-String ticketPreAddition(Restaurant r, SessionTable s, List<LigneCommande> lignes, int total) {
+/// Addition : imprimée quand la serveuse la demande, remise au client AVANT
+/// le paiement pour qu'il vérifie lui-même sa consommation. Pas de numéro de
+/// facture : ce n'est pas une facture.
+String ticketAddition(
+  Restaurant r,
+  SessionTable s,
+  List<LigneCommande> lignes,
+  Totaux totaux, {
+  String? motifRemise,
+  bool reimpression = false,
+}) {
+  final valides = lignes.where((l) => !l.annulee).toList();
   final sb = StringBuffer(_entete(r));
-  sb.write('<div class="c b">PRÉ-ADDITION<br>à titre indicatif</div>');
-  sb.write('<div>${dateHeure(DateTime.now())}</div>');
-  sb.write('<div>Table : ${_e(s.numeroTable)} · Serveuse : ${_e(s.nomServeuse)}</div><hr>');
-  sb.write(_lignes(lignes.where((l) => !l.annulee).toList()));
-  sb.write('<hr><table><tr class="total"><td>TOTAL</td><td class="r">${fcfa(total)}</td></tr></table>');
-  sb.write('<hr><div class="c">Ce document n\'est pas une facture</div>');
+  sb.write('<div class="c titre">ADDITION</div>');
+  if (reimpression) sb.write('<div class="c petit">(réimpression)</div>');
+  sb.write('<hr><table>');
+  sb.write('<tr><td>Table</td><td class="r b">${_e(s.numeroTable)}</td></tr>');
+  if (s.couverts > 0) sb.write('<tr><td>Couverts</td><td class="r">${s.couverts}</td></tr>');
+  sb.write('<tr><td>Serveuse</td><td class="r">${_e(s.nomServeuse)}</td></tr>');
+  sb.write('<tr><td>Arrivée</td><td class="r">${heure(s.ouverture)}</td></tr>');
+  sb.write('<tr><td>Addition du</td><td class="r">${dateHeure(DateTime.now())}</td></tr>');
+  sb.write('</table><hr>');
+  sb.write(_lignes(valides));
+  sb.write('<div class="petit">${_nbArticles(valides)} article(s)</div>');
+  sb.write('<hr><table>');
+  if (totaux.remise > 0) {
+    sb.write('<tr><td>Sous-total</td><td class="r">${fcfa(totaux.sousTotal)}</td></tr>');
+    sb.write(
+      '<tr><td>Remise${motifRemise != null && motifRemise.isNotEmpty ? ' (${_e(motifRemise)})' : ''}</td>'
+      '<td class="r">-${fcfa(totaux.remise)}</td></tr>',
+    );
+  }
+  sb.write('<tr class="total"><td>À PAYER</td><td class="r">${fcfa(totaux.total)}</td></tr></table><hr>');
+  sb.write('<div class="c">Merci de vérifier votre consommation.</div>');
+  sb.write(
+    '<div class="c petit">Paiement : ${ModePaiement.values.map((m) => _e(m.libelle)).join(' · ')}</div>',
+  );
+  sb.write('<hr><div class="c b">Ce document n\'est pas une facture</div>');
+  sb.write('<div class="c petit">La facture vous sera remise après le paiement.</div>');
   return _page(sb.toString());
 }
 
@@ -111,7 +184,10 @@ String ticketCloture(Restaurant r, JourneeCaisse j, {required int nbFactures}) {
   sb.write('<div>Caissier : ${_e(j.caissier)}</div><hr><table>');
   sb.write('<tr><td>Fond de caisse</td><td class="r">${fcfa(j.fond)}</td></tr>');
   sb.write('<tr><td>Encaissements ($nbFactures)</td><td class="r">${fcfa(j.totalEncaisse)}</td></tr>');
-  sb.write('<tr class="b"><td>Total théorique</td><td class="r">${fcfa(j.totalTheorique)}</td></tr>');
+  if (j.totalHorsEspeces > 0) {
+    sb.write('<tr><td>dont Mobile Money / carte</td><td class="r">-${fcfa(j.totalHorsEspeces)}</td></tr>');
+  }
+  sb.write('<tr class="b"><td>Espèces attendues</td><td class="r">${fcfa(j.totalTheorique)}</td></tr>');
   sb.write('<tr><td>Argent compté</td><td class="r">${fcfa(j.totalCompte ?? 0)}</td></tr>');
   sb.write('<tr class="total"><td>ÉCART</td><td class="r">${fcfa(j.ecart ?? 0)}</td></tr>');
   sb.write('</table><hr><div class="c">Journée verrouillée</div>');

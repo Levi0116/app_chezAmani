@@ -2,6 +2,17 @@
 
 Format : `majeure.mineure.correctif` (section 9.1 du cahier des charges). La version de l'application est dans `pubspec.yaml` ; la version proposée aux appareils se règle dans `serveur/.env` (`VERSION_DERNIERE`, `VERSION_MINIMALE`).
 
+## 2.2.0 — Addition et facture séparées, moyens de paiement
+
+### Caisse
+- **Addition imprimée automatiquement** au poste de caisse dès que la serveuse la demande : toutes les consommations de la table, regroupées par article (« 5 × Flag »), couverts, heure d'arrivée, total « À PAYER », mention « Ce document n'est pas une facture ». Bouton « Imprimer / Réimprimer l'addition » (la réimpression est marquée).
+- **Facture imprimée après le paiement** : numéro, date, table, serveuse, caissier, détail, sous-total, remise, TVA, total, **moyen de paiement**, référence de transaction, montant reçu, monnaie rendue, tampon « PAYÉE ». Le duplicata reprend le moyen de paiement.
+- **Moyens de paiement** : Espèces, Orange Money, Moov Money, Wave, Carte bancaire. Hors espèces : montant exact, référence facultative, rien à rendre.
+- Clôture : seules les espèces sont attendues dans le tiroir (« Espèces attendues ») ; la part Mobile Money / carte est affichée à part.
+
+### Hébergement
+- Aucune modification du serveur alwaysdata : seule l'application LWS est à remplacer.
+
 ## 2.0.0 — PWA, serveur Node.js + MySQL, refonte « Signature Amani »
 
 ### Architecture

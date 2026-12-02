@@ -9,7 +9,8 @@ import '../../theme/app_theme.dart';
 import '../../theme/identite.dart';
 import '../../theme/motif.dart';
 import '../../widgets/barre_etat.dart';
-import '../../widgets/panneaux.dart';
+import '../../widgets/commun.dart';
+import 'commun_caisse.dart';
 import 'factures_ardoises.dart';
 import 'journee_caisse.dart';
 import 'tables_ouvertes.dart';
@@ -36,6 +37,41 @@ enum _Section { tables, factures, ardoises, journee }
 class _EcranCaisseState extends ConsumerState<EcranCaisse> {
   _Section _section = _Section.tables;
   String? _selection;
+
+  /// Additions déjà envoyées à l'imprimante depuis l'ouverture de l'écran
+  /// (clé : session + heure de la demande), pour ne jamais imprimer deux fois
+  /// la même pendant que la synchronisation se fait.
+  final _additionsImprimees = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    // Le poste de caisse imprime l'addition dès que la serveuse la demande
+    // (pas l'écran caisse intégré dans l'espace administrateur).
+    if (widget.avecBarre) {
+      ref.listenManual(sessionsEnCoursProvider, (_, apres) {
+        final sessions = apres.value;
+        if (sessions != null) _imprimerAdditionsDemandees(sessions);
+      }, fireImmediately: true);
+    }
+  }
+
+  Future<void> _imprimerAdditionsDemandees(List<SessionTable> sessions) async {
+    for (final s in sessions) {
+      if (s.statut != StatutSession.addition || s.additionImprimeeLe != null) continue;
+      final cle = '${s.id}@${s.additionDemandeeLe?.millisecondsSinceEpoch}';
+      if (!_additionsImprimees.add(cle)) continue;
+      try {
+        final ok = await imprimerAddition(mounted ? context : null, ref, s);
+        if (ok && mounted) {
+          afficherMessage(context, 'Addition de la table ${s.numeroTable} imprimée');
+        }
+      } catch (_) {
+        // Réessai possible avec le bouton « Imprimer l'addition ».
+        _additionsImprimees.remove(cle);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

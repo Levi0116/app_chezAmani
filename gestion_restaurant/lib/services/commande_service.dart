@@ -142,13 +142,15 @@ class CommandeService {
     return idSession;
   }
 
-  /// La table passe en bleu et la caisse est prévenue.
+  /// La table passe en bleu et la caisse est prévenue : elle imprime
+  /// l'addition automatiquement (`additionImprimeeLe` remis à zéro).
   Future<void> demanderAddition(Acteur a, SessionTable s) async {
     if (s.statut != StatutSession.ouverte) return;
     final b = db.fs.batch();
     b.update(db.sessions.doc(s.id), {
       'statut': StatutSession.addition.name,
       'additionDemandeeLe': Timestamp.now(),
+      'additionImprimeeLe': null,
       ...db.modif(a),
     });
     if (s.idTable != null) {

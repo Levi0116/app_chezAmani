@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/calculs.dart';
 import '../../core/format.dart';
+import '../../models/modeles.dart';
 import '../../theme/animated_widgets.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/identite.dart';
@@ -25,7 +26,35 @@ Future<int?> demanderEncaissement(
   String? sousTitre,
   bool partiel = false,
   String libelleBouton = 'Valider le paiement',
-}) => showGeneralDialog<int>(
+}) async => (await _ouvrirPave(
+  context,
+  aPayer: aPayer,
+  titre: titre,
+  sousTitre: sousTitre,
+  partiel: partiel,
+  libelleBouton: libelleBouton,
+  avecModes: false,
+))?.montantRecu;
+
+/// Encaissement d'une facture avec choix du moyen de paiement : espèces
+/// (montant reçu et monnaie), Orange Money, Moov Money, Wave ou carte
+/// (montant exact, référence de la transaction facultative).
+Future<Paiement?> demanderPaiement(
+  BuildContext context, {
+  required int aPayer,
+  String titre = 'Encaissement',
+  String? sousTitre,
+}) => _ouvrirPave(context, aPayer: aPayer, titre: titre, sousTitre: sousTitre, avecModes: true);
+
+Future<Paiement?> _ouvrirPave(
+  BuildContext context, {
+  required int aPayer,
+  required String titre,
+  String? sousTitre,
+  bool partiel = false,
+  String libelleBouton = 'Valider le paiement',
+  required bool avecModes,
+}) => showGeneralDialog<Paiement>(
   context: context,
   // Pas de fermeture par un tap à côté : la saisie serait perdue.
   // Fermeture par la croix ou la touche Échap.
@@ -39,6 +68,7 @@ Future<int?> demanderEncaissement(
     sousTitre: sousTitre,
     partiel: partiel,
     libelleBouton: libelleBouton,
+    avecModes: avecModes,
   ),
   transitionBuilder: (_, a, _, child) {
     final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
@@ -55,12 +85,14 @@ class _PaveEncaissement extends StatefulWidget {
   final String? sousTitre;
   final bool partiel;
   final String libelleBouton;
+  final bool avecModes;
   const _PaveEncaissement({
     required this.aPayer,
     required this.titre,
     required this.sousTitre,
     required this.partiel,
     required this.libelleBouton,
+    required this.avecModes,
   });
 
   @override
@@ -69,15 +101,23 @@ class _PaveEncaissement extends StatefulWidget {
 
 class _PaveEncaissementState extends State<_PaveEncaissement> {
   int _recu = 0;
+  ModePaiement _mode = ModePaiement.especes;
+  final _reference = TextEditingController();
   final _focus = FocusNode();
 
   @override
   void dispose() {
     _focus.dispose();
+    _reference.dispose();
     super.dispose();
   }
 
-  bool get _valide => widget.partiel ? _recu > 0 : _recu >= widget.aPayer && _recu > 0;
+  bool get _especes => _mode.estEspeces;
+
+  bool get _valide {
+    if (!_especes) return true; // montant exact, payé par téléphone ou carte
+    return widget.partiel ? _recu > 0 : _recu >= widget.aPayer && _recu > 0;
+  }
 
   void _chiffre(String c) {
     final texte = _recu == 0 ? c.replaceFirst(RegExp('^0+'), '') : '$_recu$c';
@@ -92,13 +132,28 @@ class _PaveEncaissementState extends State<_PaveEncaissement> {
   void _valider() {
     if (!_valide) return;
     HapticFeedback.mediumImpact();
-    Navigator.pop(context, _recu);
+    Navigator.pop(
+      context,
+      Paiement(
+        mode: _mode,
+        montantRecu: _especes ? _recu : widget.aPayer,
+        reference: _especes ? '' : _reference.text.trim(),
+      ),
+    );
   }
 
   KeyEventResult _clavier(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
     final k = e.logicalKey;
     final c = e.character;
+    // Hors espèces, le clavier sert à taper la référence de la transaction.
+    if (!_especes) {
+      if (k == LogicalKeyboardKey.escape) {
+        Navigator.pop(context);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     if (c != null && RegExp(r'^\d$').hasMatch(c)) {
       _chiffre(c);
       return KeyEventResult.handled;
@@ -125,14 +180,25 @@ class _PaveEncaissementState extends State<_PaveEncaissement> {
     final monnaie = _recu - widget.aPayer;
     final suffisant = monnaie >= 0;
 
-    final resume = _Resume(aPayer: widget.aPayer, recu: _recu, monnaie: monnaie, partiel: widget.partiel);
+    final modes = widget.avecModes
+        ? _Modes(
+            mode: _mode,
+            onMode: (m) => setState(() {
+              _mode = m;
+              if (m.estEspeces) _focus.requestFocus();
+            }),
+          )
+        : null;
+    final resume = _especes
+        ? _Resume(aPayer: widget.aPayer, recu: _recu, monnaie: monnaie, partiel: widget.partiel)
+        : _ResumeSansEspeces(aPayer: widget.aPayer, mode: _mode, reference: _reference, onValider: _valider);
     final billets = _Billets(aPayer: widget.aPayer, onAjouter: _ajouter, onPoser: _poser, onEffacer: () => _poser(0));
     final pave = _Pave(onChiffre: _chiffre, onEffacer: _effacerUn);
     final bouton = GradientActionButton(
-      label: widget.libelleBouton,
+      label: _especes ? widget.libelleBouton : 'Valider · ${_mode.libelle}',
       icone: Icons.check_rounded,
       hauteur: 64,
-      couleur: suffisant || widget.partiel ? p.libre : null,
+      couleur: suffisant || widget.partiel || !_especes ? p.libre : null,
       onPressed: _valide ? _valider : null,
     );
 
@@ -178,7 +244,9 @@ class _PaveEncaissementState extends State<_PaveEncaissement> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      if (large)
+                      if (modes != null) ...[modes, const SizedBox(height: 16)],
+                      if (!_especes) ...[resume, const SizedBox(height: 16), bouton]
+                      else if (large)
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -493,6 +561,107 @@ class _Pave extends StatelessWidget {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+
+/// Choix du moyen de paiement (une seule ligne de grosses puces).
+class _Modes extends StatelessWidget {
+  final ModePaiement mode;
+  final ValueChanged<ModePaiement> onMode;
+  const _Modes({required this.mode, required this.onMode});
+
+  static IconData _icone(ModePaiement m) => switch (m) {
+    ModePaiement.especes => Icons.payments_rounded,
+    ModePaiement.carte => Icons.credit_card_rounded,
+    _ => Icons.phone_iphone_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Moyen de paiement', style: AppTypo.etiquette(p.texteSecondaire, taille: 13)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final m in ModePaiement.values)
+              Semantics(
+                container: true,
+                button: true,
+                selected: m == mode,
+                label: m.libelle,
+                excludeSemantics: true,
+                child: BouncyTapWrapper(
+                  onTap: () => onMode(m),
+                  child: AnimatedContainer(
+                    duration: duree(context, 180),
+                    height: 52,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: m == mode ? p.principale : p.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: m == mode ? p.principale : p.bordure, width: 1.5),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(_icone(m), size: 20, color: m == mode ? Colors.white : p.texteSecondaire),
+                        const SizedBox(width: 8),
+                        Text(
+                          m.libelle,
+                          style: AppTypo.etiquette(m == mode ? Colors.white : p.texte, taille: 15, poids: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Paiement par Mobile Money ou carte : montant exact, rien à rendre.
+class _ResumeSansEspeces extends StatelessWidget {
+  final int aPayer;
+  final ModePaiement mode;
+  final TextEditingController reference;
+  final VoidCallback onValider;
+  const _ResumeSansEspeces({required this.aPayer, required this.mode, required this.reference, required this.onValider});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Case(titre: 'Montant à recevoir par ${mode.libelle}', valeur: aPayer, couleur: p.texte),
+        const SizedBox(height: 12),
+        TextField(
+          controller: reference,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => onValider(),
+          decoration: InputDecoration(
+            labelText: 'Référence de la transaction (facultatif)',
+            hintText: mode == ModePaiement.carte ? 'N° d’autorisation' : 'ID du SMS de confirmation',
+            prefixIcon: const Icon(Icons.tag_rounded),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Vérifiez la confirmation du paiement avant de valider. Aucune monnaie à rendre.',
+          style: AppTypo.etiquette(p.texteSecondaire, taille: 13),
+        ),
       ],
     );
   }

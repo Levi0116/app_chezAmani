@@ -332,6 +332,12 @@ class SessionTable {
   final bool aEmporter;
   final Remise? remise;
   final List<String> idsFactures;
+
+  /// Addition demandée par la serveuse, et déjà imprimée à la caisse :
+  /// évite de réimprimer l'addition à chaque rechargement de l'écran.
+  final DateTime? additionDemandeeLe;
+  final DateTime? additionImprimeeLe;
+  final int nbImpressionsAddition;
   const SessionTable({
     required this.id,
     required this.idTable,
@@ -346,6 +352,9 @@ class SessionTable {
     this.aEmporter = false,
     this.remise,
     this.idsFactures = const [],
+    this.additionDemandeeLe,
+    this.additionImprimeeLe,
+    this.nbImpressionsAddition = 0,
   });
 
   bool get enCours =>
@@ -367,6 +376,9 @@ class SessionTable {
       aEmporter: m['aEmporter'] as bool? ?? false,
       remise: Remise.fromMap(m['remise']),
       idsFactures: List<String>.from(m['idsFactures'] as List? ?? const []),
+      additionDemandeeLe: m['additionDemandeeLe'] == null ? null : _date(m['additionDemandeeLe']),
+      additionImprimeeLe: m['additionImprimeeLe'] == null ? null : _date(m['additionImprimeeLe']),
+      nbImpressionsAddition: _int(m['nbImpressionsAddition']),
     );
   }
 }
@@ -454,6 +466,35 @@ class LigneCommande {
 }
 
 enum StatutFacture { emise, payee, credit }
+
+/// Moyen de paiement choisi à l'encaissement. Les espèces seules passent par
+/// le tiroir-caisse : les autres moyens n'entrent pas dans le comptage des
+/// billets à la clôture.
+enum ModePaiement {
+  especes('Espèces'),
+  orangeMoney('Orange Money'),
+  moovMoney('Moov Money'),
+  wave('Wave'),
+  carte('Carte bancaire');
+
+  final String libelle;
+  const ModePaiement(this.libelle);
+
+  bool get estEspeces => this == ModePaiement.especes;
+
+  static ModePaiement depuis(Object? nom) =>
+      ModePaiement.values.where((m) => m.name == nom).firstOrNull ?? ModePaiement.especes;
+}
+
+/// Résultat de la saisie d'un paiement à la caisse.
+class Paiement {
+  final ModePaiement mode;
+  final int montantRecu;
+
+  /// Référence de la transaction (Mobile Money, carte), facultative.
+  final String reference;
+  const Paiement({required this.mode, required this.montantRecu, this.reference = ''});
+}
 
 class Facture {
   final String id;
@@ -566,6 +607,10 @@ class JourneeCaisse {
   final DateTime ouverture;
   final int fond;
   final int totalEncaisse;
+
+  /// Part des encaissements payée hors espèces (Mobile Money, carte) :
+  /// elle n'est pas dans le tiroir et sort du total théorique à compter.
+  final int totalHorsEspeces;
   final int totalTheorique;
   final int? totalCompte;
   final int? ecart;
@@ -577,6 +622,7 @@ class JourneeCaisse {
     required this.ouverture,
     required this.fond,
     required this.totalEncaisse,
+    this.totalHorsEspeces = 0,
     required this.totalTheorique,
     this.totalCompte,
     this.ecart,
@@ -584,6 +630,9 @@ class JourneeCaisse {
     required this.verrouillee,
     this.cloture,
   });
+
+  /// Espèces encaissées : ce qui doit se trouver dans le tiroir en plus du fond.
+  int get totalEspeces => totalEncaisse - totalHorsEspeces;
   factory JourneeCaisse.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data()!;
     return JourneeCaisse(
@@ -591,6 +640,7 @@ class JourneeCaisse {
       ouverture: _date(m['ouverture']),
       fond: _int(m['fond']),
       totalEncaisse: _int(m['totalEncaisse']),
+      totalHorsEspeces: _int(m['totalHorsEspeces']),
       totalTheorique: _int(m['totalTheorique']),
       totalCompte: m['totalCompte'] == null ? null : _int(m['totalCompte']),
       ecart: m['ecart'] == null ? null : _int(m['ecart']),

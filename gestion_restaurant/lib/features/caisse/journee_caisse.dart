@@ -105,7 +105,7 @@ class _JourneeOuverte extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.pal;
     final j = journee;
-    final theorique = j.fond + j.totalEncaisse;
+    final theorique = j.fond + j.totalEspeces;
     return PanneauCaisse(
       padding: const EdgeInsets.all(22),
       child: Column(
@@ -135,8 +135,15 @@ class _JourneeOuverte extends ConsumerWidget {
                 icone: Icons.trending_up_rounded,
                 couleur: p.libre,
               ),
+              if (j.totalHorsEspeces > 0)
+                _Bloc(
+                  titre: 'dont Mobile Money / carte',
+                  valeur: j.totalHorsEspeces,
+                  icone: Icons.phone_iphone_rounded,
+                  couleur: p.texteSecondaire,
+                ),
               _Bloc(
-                titre: 'Total théorique en caisse',
+                titre: 'Espèces attendues en caisse',
                 valeur: theorique,
                 icone: Icons.account_balance_wallet_rounded,
                 couleur: p.principale,

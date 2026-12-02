@@ -38,12 +38,13 @@ class CaisseService {
     return id;
   }
 
-  /// Clôture : total théorique = fond + encaissements ; l'écart s'affiche et
+  /// Clôture : total théorique = fond + encaissements en espèces (le Mobile
+  /// Money et la carte ne sont pas dans le tiroir) ; l'écart s'affiche et
   /// la journée est verrouillée.
   Future<JourneeCaisse> cloturerCaisse(Acteur caissier, JourneeCaisse j, int totalCompte) async {
     if (j.verrouillee) throw ErreurMetier('Journée déjà clôturée');
     final frais = JourneeCaisse.fromDoc(await db.journeesCaisse.doc(j.id).get());
-    final theorique = frais.fond + frais.totalEncaisse;
+    final theorique = frais.fond + frais.totalEspeces;
     final ecart = totalCompte - theorique;
     final b = db.fs.batch();
     b.update(db.journeesCaisse.doc(j.id), {
@@ -160,11 +161,15 @@ class CaisseService {
     required Facture facture,
     required int montantRecu,
     required JourneeCaisse journee,
+    ModePaiement mode = ModePaiement.especes,
+    String reference = '',
   }) async {
     if (journee.verrouillee) throw ErreurMetier('La caisse est clôturée');
     if (facture.statut != StatutFacture.emise) {
       throw ErreurMetier('Facture déjà réglée');
     }
+    // Hors espèces, le client paie le montant exact : rien à rendre.
+    if (!mode.estEspeces) montantRecu = facture.total;
     final monnaie = monnaieARendre(montantRecu, facture.total);
     final b = db.fs.batch();
     b.update(db.factures.doc(facture.id), {
@@ -182,10 +187,17 @@ class CaisseService {
       'montant': facture.total,
       'montantRecu': montantRecu,
       'monnaieRendue': monnaie,
+      // Le moyen de paiement est noté dans le journal des encaissements (une
+      // facture n'accepte pas de nouveaux champs côté serveur).
+      'modePaiement': mode.name,
+      if (reference.trim().isNotEmpty) 'referencePaiement': reference.trim(),
       'caissier': caissier.nom,
       'idJournee': journee.id,
     });
-    b.update(db.journeesCaisse.doc(journee.id), {'totalEncaisse': FieldValue.increment(facture.total)});
+    b.update(db.journeesCaisse.doc(journee.id), {
+      'totalEncaisse': FieldValue.increment(facture.total),
+      if (!mode.estEspeces) 'totalHorsEspeces': FieldValue.increment(facture.total),
+    });
     await _libererSiSoldee(b, facture.idSession, facture.id, StatutFacture.payee);
     await db.envoyerSansBloquer(b);
     return monnaie;
@@ -284,6 +296,32 @@ class CaisseService {
     if (s.idTable != null) {
       b.update(db.tables.doc(s.idTable), {'statut': StatutTable.libre.name, 'idSession': null});
     }
+  }
+
+  /// Moyen de paiement d'une facture réglée (lu dans le journal des
+  /// encaissements), pour le réimprimer sur un duplicata.
+  Future<Paiement?> paiementDe(Facture f) async {
+    if (f.statut != StatutFacture.payee) return null;
+    final q = await db.encaissements.where('idFacture', isEqualTo: f.id).get();
+    if (q.docs.isEmpty) return null;
+    final m = q.docs.first.data();
+    return Paiement(
+      mode: ModePaiement.depuis(m['modePaiement']),
+      montantRecu: (m['montantRecu'] as num?)?.toInt() ?? f.montantRecu,
+      reference: m['referencePaiement'] as String? ?? '',
+    );
+  }
+
+  /// Addition imprimée à la caisse : notée sur la session pour ne pas la
+  /// réimprimer automatiquement (rechargement, deuxième caisse).
+  Future<void> noterImpressionAddition(Acteur a, SessionTable s) async {
+    final b = db.fs.batch();
+    b.update(db.sessions.doc(s.id), {
+      'additionImprimeeLe': Timestamp.now(),
+      'nbImpressionsAddition': FieldValue.increment(1),
+    });
+    db.audit(b, a, 'impression_addition', 'Table ${s.numeroTable}');
+    await db.envoyerSansBloquer(b);
   }
 
   /// Réimpression : tracée dans le journal, ticket marqué « DUPLICATA ».
