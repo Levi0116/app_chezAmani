@@ -34,6 +34,8 @@ class VueJournee extends ConsumerWidget {
           const _CaisseFermee()
         else
           _JourneeOuverte(journee: j, tablesOuvertes: enCours.length, maintenant: maintenant),
+        const SizedBox(height: 16),
+        const EncartImprimante(),
         const SizedBox(height: 22),
         TitreSection(icone: Icons.history_rounded, titre: 'Historique des clôtures'),
         const SizedBox(height: 12),

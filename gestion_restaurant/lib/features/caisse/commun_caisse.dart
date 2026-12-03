@@ -8,6 +8,7 @@ import '../../services/ticket.dart';
 import '../../services/impression/reglages_impression.dart';
 import '../../state/providers.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/panneaux.dart';
 import '../../widgets/commun.dart';
 import 'comptage.dart';
 
@@ -18,6 +19,81 @@ Future<void> imprimer(BuildContext context, String html) async {
   final ok = await imprimerHtml(html);
   if (!ok && context.mounted) {
     afficherMessage(context, 'Impression impossible sur cet appareil', erreur: true);
+  }
+}
+
+/// Bouton « Imprimante » de l'en-tête de la caisse : ouvre les réglages
+/// d'impression de cet appareil.
+class BoutonImprimante extends ConsumerWidget {
+  final bool compact;
+  const BoutonImprimante({super.key, this.compact = false});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.pal;
+    return Tooltip(
+      message: 'Imprimante de cet appareil',
+      child: Material(
+        color: p.surface,
+        shape: StadiumBorder(side: BorderSide(color: p.bordure)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => reglerImprimante(context, ref),
+          child: Container(
+            height: compact ? 44 : 52,
+            padding: EdgeInsets.symmetric(horizontal: compact ? 11 : 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.print_rounded, size: 22, color: p.principale),
+                if (!compact) ...[
+                  const SizedBox(width: 8),
+                  Text('Imprimante', style: AppTypo.etiquette(p.texte, taille: 15, poids: FontWeight.w600)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Encart de l'onglet Journée : réglages d'impression actuels de l'appareil.
+class EncartImprimante extends ConsumerWidget {
+  const EncartImprimante({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.pal;
+    final r = ref.watch(reglagesImpressionProvider);
+    final largeur = r.largeurPapier == 0 ? 'largeur automatique' : 'papier ${r.largeurPapier} mm';
+    return PanneauCaisse(
+      padding: const EdgeInsets.all(18),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(Icons.print_rounded, color: p.principale, size: 30),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Imprimante de cet appareil', style: AppTypo.titre(p.texte, taille: 17)),
+                Text('${r.mode.libelle} · $largeur', style: AppTypo.etiquette(p.texteSecondaire, taille: 14)),
+              ],
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => reglerImprimante(context, ref),
+            icon: const Icon(Icons.tune_rounded),
+            label: const Text('Régler l’imprimante'),
+          ),
+        ],
+      ),
+    );
   }
 }
 

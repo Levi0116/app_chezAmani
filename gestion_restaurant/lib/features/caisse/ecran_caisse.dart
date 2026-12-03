@@ -262,15 +262,9 @@ class _EnTeteCaisse extends ConsumerWidget {
                   ),
                 ),
               if (!etroit) ...[indicateurs, const SizedBox(width: 14)],
-              if (avecBarre) ...[
-                IconButton(
-                  tooltip: 'Imprimante de cet appareil',
-                  visualDensity: etroit ? VisualDensity.compact : null,
-                  onPressed: () => reglerImprimante(context, ref),
-                  icon: Icon(Icons.print_rounded, color: p.texteSecondaire),
-                ),
-                const SizedBox(width: 4),
-              ],
+              // Toujours visible, aussi dans l'espace administrateur.
+              BoutonImprimante(compact: etroit),
+              const SizedBox(width: 10),
               if (avecBarre) IndicateurConnexion(compact: etroit),
               if (avecBarre && e != null) ...[const SizedBox(width: 10), _Utilisateur(nom: e.nom, compact: etroit)],
             ],
