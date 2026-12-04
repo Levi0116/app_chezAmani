@@ -48,7 +48,7 @@ if (reponse.trim() !== 'EFFACER') {
 const cx = await pool.getConnection();
 try {
   await cx.beginTransaction();
-  for (const table of ['documents', 'lots_appliques', 'appareils', 'codes_liaison', 'essais_pin']) {
+  for (const table of ['documents', 'documents_archives', 'reinitialisations', 'lots_appliques', 'appareils', 'codes_liaison', 'essais_pin']) {
     await cx.query(`DELETE FROM ${table} WHERE restaurant_id = ?`, [id]);
   }
   await cx.query('DELETE FROM restaurants WHERE id = ?', [id]);

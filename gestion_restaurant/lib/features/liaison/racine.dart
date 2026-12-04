@@ -49,6 +49,7 @@ class _RacineServeurState extends State<RacineServeur> {
   Synchro? _synchro;
   ServeurApi? _serveur;
   bool _chargement = true;
+  bool _reinitEnCours = false;
   final _api = Api(base: Api.adresseParDefaut());
 
   @override
@@ -75,6 +76,7 @@ class _RacineServeurState extends State<RacineServeur> {
     } else if (v['api'] != null) {
       _api.base = Uri.parse(v['api']!);
     }
+    _api.epoque = int.tryParse(v['epoque'] ?? '') ?? 0;
     if (v['jeton'] != null && v['restaurant'] != null) {
       _liaison = _Liaison(v['jeton']!, v['restaurant']!, v['appareil'] ?? '', v['nomAppareil'] ?? '', v['type'] ?? 'tablette', v['admin'] == '1', v['roles'] ?? '');
       await _ouvrir();
@@ -94,7 +96,9 @@ class _RacineServeurState extends State<RacineServeur> {
       'type': a['type'] as String,
       'admin': a['admin'] == true ? '1' : '0',
       'roles': (a['roles'] as List? ?? const []).join(','),
+      'epoque': '${(r['epoque'] as num?)?.toInt() ?? 0}',
     });
+    _api.epoque = (r['epoque'] as num?)?.toInt() ?? 0;
     _liaison = _Liaison(
       r['jeton'] as String,
       resto['id'] as String,
@@ -112,7 +116,8 @@ class _RacineServeurState extends State<RacineServeur> {
     final base = BaseLocale(await Stockage.persistant('amani-donnees-${l.idRestaurant}'));
     await base.ouvrir();
     final db = RestoDb(fs: base, idRestaurant: l.idRestaurant, appareil: '${l.type}-${l.idAppareil.substring(0, 6)}');
-    final serveur = ServeurApi(api: _api, base: base, appareilAdmin: l.admin, postes: lirePostes(l.roles));
+    final serveur = ServeurApi(api: _api, base: base, appareilAdmin: l.admin, postes: lirePostes(l.roles))
+      ..surReinitialisation = _reinitialiser;
     // Postes à jour depuis le serveur (en arrière-plan ; hors ligne : ceux gardés sur l'appareil).
     unawaited(
       _api.etatAppareil().then((r) async {
@@ -122,7 +127,9 @@ class _RacineServeurState extends State<RacineServeur> {
       }).catchError((_) {}),
     );
     db.adminConfirme = () => serveur.appareilAdmin || _api.session != null;
-    final synchro = Synchro(base: base, api: _api, idRestaurant: l.idRestaurant)..surAppareilRetire = _appareilRetire;
+    final synchro = Synchro(base: base, api: _api, idRestaurant: l.idRestaurant)
+      ..surAppareilRetire = _appareilRetire
+      ..surReinitialisation = (e) => unawaited(_reinitialiser(e));
     synchro.etat.addListener(() {
       db.enLigne.value = synchro.etat.value.enLigne;
       db.enAttente.value = synchro.etat.value.enAttente;
@@ -139,6 +146,28 @@ class _RacineServeurState extends State<RacineServeur> {
     _db = db;
     _synchro = synchro;
     _serveur = serveur;
+  }
+
+  /// Réinitialisation (des données du restaurant, ou de cet appareil seul) :
+  /// la copie locale et les écritures en attente sont effacées, l'appareil
+  /// reste lié et retélécharge les données depuis le serveur.
+  Future<void> _reinitialiser(int epoque) async {
+    final l = _liaison;
+    if (l == null || _reinitEnCours) return;
+    _reinitEnCours = true;
+    try {
+      _synchro?.arreter();
+      _api.session = null;
+      await (await Stockage.persistant('amani-donnees-${l.idRestaurant}')).vider();
+      _api.epoque = epoque;
+      await _reglages?.ecrire('epoque', '$epoque');
+      if (!mounted) return;
+      setState(() => _chargement = true);
+      await _ouvrir();
+    } finally {
+      _reinitEnCours = false;
+      if (mounted) setState(() => _chargement = false);
+    }
   }
 
   /// L'administrateur a retiré cet appareil : on efface tout ce qu'il gardait.

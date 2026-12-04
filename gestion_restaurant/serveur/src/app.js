@@ -47,7 +47,7 @@ export function creerApp(pool, cfg) {
       res.set({
         'Access-Control-Allow-Origin': origine,
         'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Session',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Session, X-Epoque',
         'Access-Control-Max-Age': '86400',
         Vary: 'Origin',
       });
@@ -92,7 +92,7 @@ export function creerApp(pool, cfg) {
   // Erreurs : message lisible, jamais de détail interne.
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, _next) => {
-    if (err instanceof ErreurApi) return res.status(err.statut).json({ erreur: err.message, code: err.code });
+    if (err instanceof ErreurApi) return res.status(err.statut).json({ ...err.details, erreur: err.message, code: err.code });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ erreur: 'Requête invalide.' });
     if (err?.type === 'entity.too.large') return res.status(413).json({ erreur: 'Requête trop volumineuse.' });
     console.error(new Date().toISOString(), req.method, req.path, err);

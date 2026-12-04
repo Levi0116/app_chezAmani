@@ -21,6 +21,7 @@ import '../salle/ecran_salle.dart';
 import '../stock/ecran_stock.dart';
 import 'appareils.dart';
 import 'rapports.dart';
+import 'reinitialisation.dart';
 
 /// ============================================================================
 ///  ADMINISTRATION (section 3.4) — ambiance claire « crème Amani »
@@ -48,6 +49,7 @@ enum _Page {
   appareils,
   parametres,
   audit,
+  reinitialisation,
 }
 
 class _Entree {
@@ -76,6 +78,7 @@ class _EcranAdminState extends ConsumerState<EcranAdmin> {
     _Page.appareils => const PageAppareils(),
     _Page.parametres => const _Parametres(),
     _Page.audit => const _Audit(),
+    _Page.reinitialisation => const PageReinitialisation(),
   };
 
   void _aller(_Page p) => setState(() => _page = p);
@@ -116,6 +119,7 @@ class _EcranAdminState extends ConsumerState<EcranAdmin> {
       const _Entree(_Page.appareils, 'Configuration', Icons.devices_rounded, 'Appareils'),
       const _Entree(_Page.parametres, 'Configuration', Icons.tune_rounded, 'Paramètres'),
       const _Entree(_Page.audit, 'Contrôle', Icons.history_rounded, 'Journal d’audit'),
+      const _Entree(_Page.reinitialisation, 'Contrôle', Icons.restart_alt_rounded, 'Réinitialisation'),
     ];
     final courante = entrees.firstWhere((e) => e.page == _page);
     final largeur = MediaQuery.sizeOf(context).width;

@@ -31,6 +31,31 @@ enum TypeAppareil {
   const TypeAppareil(this.libelle);
 }
 
+/// Ce que la réinitialisation des données du restaurant efface.
+enum PorteeReinitialisation {
+  activite(
+    'Effacer l’activité',
+    'Commandes, factures, encaissements, journées de caisse, ardoises, mouvements de stock, dépenses, notifications et journal. '
+        'Le menu, les tables, le stock, les comptes et les appareils restent.',
+  ),
+  tout(
+    'Tout effacer (repartir de zéro)',
+    'Toute l’activité, plus le menu, les catégories, les recettes, les fournisseurs, les zones et les tables. '
+        'Seuls les comptes employés, les appareils liés et les paramètres du restaurant restent.',
+  );
+
+  final String libelle;
+  final String detail;
+  const PorteeReinitialisation(this.libelle, this.detail);
+}
+
+/// Collections effacées selon la portée (identiques au serveur).
+const collectionsActivite = {
+  'sessions', 'factures', 'avoirs', 'encaissements', 'journeesCaisse', 'rapportsJour', 'ardoises', 'compteurs',
+  'demandesValidation', 'notifications', 'mouvementsStock', 'mouvementsConsignes', 'livraisons', 'depenses', 'journalAudit',
+};
+const collectionsCarte = {'zones', 'tables', 'categories', 'articles', 'recettes', 'fournisseurs', 'historiquePrix'};
+
 /// Résultat d'une connexion par code PIN.
 class Connexion {
   final Employe employe;
@@ -62,7 +87,16 @@ abstract class ServeurAppareils {
   Future<void> supprimerEmploye(String id);
 
   Future<CodeLiaison> creerCode({required String nom, required TypeAppareil type, bool admin = false, Set<Role>? postes});
-  Future<void> revoquer(String idAppareil);
+  Future<void> revoquer(String idAppareil, {String motif = ''});
+
+  /// Efface les données du restaurant sur le serveur et sur tous les
+  /// appareils. Exige l'administrateur connecté en ligne et son code PIN.
+  /// Renvoie le nombre d'enregistrements effacés.
+  Future<int> reinitialiserRestaurant({required Employe admin, required String pin, required PorteeReinitialisation portee, bool stockAZero = false});
+
+  /// Efface la copie locale de CET appareil (et ses écritures en attente),
+  /// puis retélécharge tout depuis le serveur. Exige le code PIN.
+  Future<void> reinitialiserCetAppareil({required Employe employe, required String pin});
 }
 
 /// Postes lus depuis le serveur ou le stockage (« serveuse,admin »).
@@ -84,6 +118,9 @@ class ServeurApi implements ServeurAppareils {
   @override
   Set<Role>? postes;
   bool _sessionEnLigne = false;
+
+  /// Branché par la racine : efface la copie locale et recharge (nouvelle époque).
+  Future<void> Function(int epoque)? surReinitialisation;
   ServeurApi({required this.api, required this.base, required this.appareilAdmin, this.postes});
 
   @override
@@ -169,7 +206,27 @@ class ServeurApi implements ServeurAppareils {
   });
 
   @override
-  Future<void> revoquer(String idAppareil) => _admin(() => api.retirerAppareil(idAppareil));
+  Future<void> revoquer(String idAppareil, {String motif = ''}) => _admin(() => api.retirerAppareil(idAppareil, motif: motif.trim()));
+
+  @override
+  Future<int> reinitialiserRestaurant({
+    required Employe admin,
+    required String pin,
+    required PorteeReinitialisation portee,
+    bool stockAZero = false,
+  }) async {
+    final r = await _admin(() => api.reinitialiser(portee: portee.name, pin: pin, stockAZero: stockAZero));
+    final nb = (r['nbDocuments'] as num?)?.toInt() ?? 0;
+    // Cet appareil efface aussi sa copie tout de suite (les autres le font à leur prochaine synchronisation).
+    unawaited(surReinitialisation?.call((r['epoque'] as num).toInt()));
+    return nb;
+  }
+
+  @override
+  Future<void> reinitialiserCetAppareil({required Employe employe, required String pin}) async {
+    if (!await pinCorrect(pin, employe.pinVerif)) throw ErreurMetier('Code incorrect');
+    await surReinitialisation?.call(api.epoque);
+  }
 }
 
 // ======================================================= Démonstration
@@ -275,6 +332,59 @@ class ServeurDemo implements ServeurAppareils {
   }
 
   @override
-  Future<void> revoquer(String idAppareil) =>
-      db.appareils.doc(idAppareil).set({'revoque': true, 'revoqueLe': Timestamp.now()}, const SetOptions(merge: true));
+  Future<void> revoquer(String idAppareil, {String motif = ''}) async {
+    final auteur = db.fs.auteur == null ? null : await db.employes.doc(db.fs.auteur!).get();
+    await db.appareils.doc(idAppareil).set({
+      'revoque': true,
+      'revoqueLe': Timestamp.now(),
+      'revoquePar': auteur?.data()?['nom'] ?? 'Administrateur',
+      'revoqueDepuis': 'Cet appareil',
+      'motifRetrait': motif.trim(),
+    }, const SetOptions(merge: true));
+  }
+
+  @override
+  Future<int> reinitialiserRestaurant({
+    required Employe admin,
+    required String pin,
+    required PorteeReinitialisation portee,
+    bool stockAZero = false,
+  }) async {
+    if (admin.role != Role.admin) throw ErreurMetier('Réservé à l’administrateur.');
+    if (!await pinCorrect(pin, admin.pinVerif)) throw ErreurMetier('Code incorrect');
+    final cols = {...collectionsActivite, if (portee == PorteeReinitialisation.tout) ...collectionsCarte};
+    final prefixe = '${db.resto.path}/';
+    bool cible(String c) => c.startsWith(prefixe) && cols.contains(c.substring(prefixe.length).split('/').first);
+    var nb = 0;
+    await db.fs.effacerLocalement((c) {
+      final oui = cible(c);
+      if (oui) nb++;
+      return oui;
+    });
+    final b = db.fs.batch();
+    if (portee == PorteeReinitialisation.activite) {
+      for (final t in (await db.tables.get()).docs) {
+        b.set(t.reference, {'statut': 'libre', 'idSession': null}, const SetOptions(merge: true));
+      }
+      for (final a in (await db.articles.get()).docs) {
+        b.set(a.reference, {'nbVentes': 0, if (stockAZero) ...{'stock': 0, 'vides': 0}}, const SetOptions(merge: true));
+      }
+    }
+    b.set(db.col('reinitialisations').doc(db.nouvelId()), {
+      'faiteLe': Timestamp.now(),
+      'par': admin.nom,
+      'parId': admin.id,
+      'appareil': 'Démonstration',
+      'portee': portee.name,
+      'stockAZero': portee == PorteeReinitialisation.activite && stockAZero,
+      'nbDocuments': nb,
+    });
+    await b.commit();
+    return nb;
+  }
+
+  @override
+  Future<void> reinitialiserCetAppareil({required Employe employe, required String pin}) async {
+    if (!await pinCorrect(pin, employe.pinVerif)) throw ErreurMetier('Code incorrect');
+  }
 }

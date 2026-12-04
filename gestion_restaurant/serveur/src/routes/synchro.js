@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { exigerAppareil } from '../auth.js';
+import { exigerAppareil, exigerEpoque } from '../auth.js';
 import { lireDoc } from '../documents.js';
 import { ErreurApi, lireSession } from '../securite.js';
 import { attendre, pull, push } from '../sync.js';
@@ -7,6 +7,7 @@ import { attendre, pull, push } from '../sync.js';
 export function routesSynchro(pool, cfg) {
   const r = Router();
   r.use(exigerAppareil(pool));
+  r.use(exigerEpoque);
 
   r.get('/pull', async (req, res) => {
     const depuis = Math.max(0, Number.parseInt(req.query.depuis ?? '0', 10) || 0);
@@ -36,7 +37,7 @@ export function routesSynchro(pool, cfg) {
       const s = lireSession(cfg.secret, lot.session, Math.min(retardS, 7 * 24 * 3600));
       return !!s && s.rid === rid && s.app === req.appareil.id && s.role === 'admin' && s.sub === lot.auteur;
     };
-    res.json(await push(pool, rid, lots, estAdmin));
+    res.json(await push(pool, rid, lots, estAdmin, req.appareil.epoque));
   });
 
   return r;

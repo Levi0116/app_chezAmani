@@ -7,7 +7,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { exigerAdminEnLigne, exigerAppareil, lireRoles } from '../auth.js';
 import { transaction } from '../bd.js';
-import { lireDoc, lireDocs } from '../documents.js';
+import { annoncer, ecrireDoc, lireDoc, lireDocs, verrouillerResto } from '../documents.js';
 import {
   BLOCAGE_MIN, DUREE_CODE_MIN, ErreurApi, ESSAIS_MAX, empreinte, hacherPin, nouveauCode, nouveauJeton, pinCorrect,
   signerSession, verifierFormatPin,
@@ -20,6 +20,13 @@ const TYPES = ['tablette', 'caisse', 'telephone'];
 const LIBELLES_ROLES = { serveuse: 'serveuse', caissier: 'caissier', gestionnaire: 'gestionnaire de stock', admin: 'administrateur' };
 /** Poste par défaut selon le type d'appareil. */
 const rolesParDefaut = (type, admin) => (admin ? ['admin'] : { tablette: ['serveuse'], caisse: ['caissier'], telephone: ['serveuse'] }[type] ?? []);
+/** Données d'activité (ventes, caisse, journaux) : effacées par « Effacer l'activité ». */
+const ACTIVITE = [
+  'sessions', 'factures', 'avoirs', 'encaissements', 'journeesCaisse', 'rapportsJour', 'ardoises', 'compteurs',
+  'demandesValidation', 'notifications', 'mouvementsStock', 'mouvementsConsignes', 'livraisons', 'depenses', 'journalAudit',
+];
+/** Carte et salle : effacées en plus par « Tout effacer ». Comptes, appareils et paramètres restent. */
+const CARTE = ['zones', 'tables', 'categories', 'articles', 'recettes', 'fournisseurs', 'historiquePrix'];
 const texte = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 export function routesComptes(pool, cfg) {
@@ -27,6 +34,8 @@ export function routesComptes(pool, cfg) {
   const appareil = exigerAppareil(pool);
   const admin = exigerAdminEnLigne(cfg.secret);
   const limiteSensible = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, message: { erreur: 'Trop de tentatives : réessayez dans quelques minutes.' } });
+  // Réinitialisation : compteur à part, encore plus strict.
+  const limiteReinit = rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, message: { erreur: 'Trop de tentatives : réessayez dans quelques minutes.' } });
 
   const audit = (rid, auteur, action, detail) => ({
     chemin: `journalAudit/${crypto.randomUUID()}`,
@@ -47,8 +56,11 @@ export function routesComptes(pool, cfg) {
         'INSERT INTO appareils (id, restaurant_id, nom, type, admin, jeton_empreinte, roles) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [id, c[0].restaurant_id, c[0].nom, c[0].type, c[0].admin, empreinte(jeton), c[0].roles ?? ''],
       );
-      const [[resto]] = await cx.query('SELECT nom FROM restaurants WHERE id = ?', [c[0].restaurant_id]);
-      return { id, rid: c[0].restaurant_id, nom: c[0].nom, type: c[0].type, admin: !!c[0].admin, roles: lireRoles(c[0].roles), nomResto: resto.nom };
+      const [[resto]] = await cx.query('SELECT nom, epoque FROM restaurants WHERE id = ?', [c[0].restaurant_id]);
+      return {
+        id, rid: c[0].restaurant_id, nom: c[0].nom, type: c[0].type, admin: !!c[0].admin, roles: lireRoles(c[0].roles),
+        nomResto: resto.nom, epoque: Number(resto.epoque ?? 0),
+      };
     });
     await ecrireServeur(pool, lien.rid, [
       { chemin: `appareils/${lien.id}`, donnees: { nom: lien.nom, type: lien.type, admin: lien.admin, roles: lien.roles, revoque: false, lieLe: horodatage() } },
@@ -58,12 +70,13 @@ export function routesComptes(pool, cfg) {
       jeton,
       appareil: { id: lien.id, nom: lien.nom, type: lien.type, admin: lien.admin, roles: lien.roles },
       restaurant: { id: lien.rid, nom: lien.nomResto },
+      epoque: lien.epoque,
     });
   });
 
   r.get('/appareil', appareil, async (req, res) => {
     const [[resto]] = await pool.query('SELECT nom FROM restaurants WHERE id = ?', [req.appareil.rid]);
-    res.json({ appareil: req.appareil, restaurant: { id: req.appareil.rid, nom: resto.nom }, version: cfg.version });
+    res.json({ appareil: req.appareil, restaurant: { id: req.appareil.rid, nom: resto.nom }, version: cfg.version, epoque: req.appareil.epoque });
   });
 
   // --- Connexion d'un employé par PIN (blocage après 5 erreurs).
@@ -78,26 +91,7 @@ export function routesComptes(pool, cfg) {
       const postes = req.appareil.roles.map((r) => LIBELLES_ROLES[r] ?? r).join(', ');
       throw new ErreurApi(403, `Ce compte ne peut pas se connecter sur cet appareil (poste : ${postes}).`, 'poste_refuse');
     }
-    const [[essai]] = await pool.query('SELECT echecs, bloque_jusqua FROM essais_pin WHERE restaurant_id = ? AND employe_id = ?', [rid, id]);
-    if (essai?.bloque_jusqua && new Date(essai.bloque_jusqua) > new Date()) {
-      const min = Math.ceil((new Date(essai.bloque_jusqua) - new Date()) / 60_000);
-      throw new ErreurApi(423, `Trop d’erreurs : compte bloqué encore ${min} min.`, 'bloque');
-    }
-    if (!pinCorrect(pin, employe.pinVerif)) {
-      const echecs = (essai?.echecs ?? 0) + 1;
-      const bloque = echecs >= ESSAIS_MAX ? new Date(Date.now() + BLOCAGE_MIN * 60_000) : null;
-      await pool.query(
-        `INSERT INTO essais_pin (restaurant_id, employe_id, echecs, bloque_jusqua) VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE echecs = VALUES(echecs), bloque_jusqua = VALUES(bloque_jusqua)`,
-        [rid, id, bloque ? 0 : echecs, bloque],
-      );
-      if (bloque) {
-        await ecrireServeur(pool, rid, [audit(rid, employe.nom, 'pin_bloque', `${ESSAIS_MAX} codes faux sur ${req.appareil.nom}`)]);
-        throw new ErreurApi(423, `Trop d’erreurs : compte bloqué ${BLOCAGE_MIN} min.`, 'bloque');
-      }
-      throw new ErreurApi(401, `Code incorrect (${ESSAIS_MAX - echecs} essai(s) restant(s)).`, 'pin_faux');
-    }
-    await pool.query('DELETE FROM essais_pin WHERE restaurant_id = ? AND employe_id = ?', [rid, id]);
+    await controlerPin(rid, id, employe, pin, req.appareil.nom);
     const session = signerSession(cfg.secret, { sub: id, rid, role: employe.role, app: req.appareil.id, nom: employe.nom }, cfg.dureeSessionH);
     res.json({ session, employe: { id, nom: employe.nom, role: employe.role }, expireDansH: cfg.dureeSessionH });
   });
@@ -182,6 +176,30 @@ export function routesComptes(pool, cfg) {
     res.json({ ok: true });
   });
 
+  /** Vérifie un code PIN avec blocage après ESSAIS_MAX erreurs (connexion, actions sensibles). */
+  async function controlerPin(rid, id, employe, pin, nomAppareil) {
+    const [[essai]] = await pool.query('SELECT echecs, bloque_jusqua FROM essais_pin WHERE restaurant_id = ? AND employe_id = ?', [rid, id]);
+    if (essai?.bloque_jusqua && new Date(essai.bloque_jusqua) > new Date()) {
+      const min = Math.ceil((new Date(essai.bloque_jusqua) - new Date()) / 60_000);
+      throw new ErreurApi(423, `Trop d’erreurs : compte bloqué encore ${min} min.`, 'bloque');
+    }
+    if (!pinCorrect(pin, employe.pinVerif)) {
+      const echecs = (essai?.echecs ?? 0) + 1;
+      const bloque = echecs >= ESSAIS_MAX ? new Date(Date.now() + BLOCAGE_MIN * 60_000) : null;
+      await pool.query(
+        `INSERT INTO essais_pin (restaurant_id, employe_id, echecs, bloque_jusqua) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE echecs = VALUES(echecs), bloque_jusqua = VALUES(bloque_jusqua)`,
+        [rid, id, bloque ? 0 : echecs, bloque],
+      );
+      if (bloque) {
+        await ecrireServeur(pool, rid, [audit(rid, employe.nom, 'pin_bloque', `${ESSAIS_MAX} codes faux sur ${nomAppareil}`)]);
+        throw new ErreurApi(423, `Trop d’erreurs : compte bloqué ${BLOCAGE_MIN} min.`, 'bloque');
+      }
+      throw new ErreurApi(401, `Code incorrect (${ESSAIS_MAX - echecs} essai(s) restant(s)).`, 'pin_faux');
+    }
+    await pool.query('DELETE FROM essais_pin WHERE restaurant_id = ? AND employe_id = ?', [rid, id]);
+  }
+
   async function employesActifs(rid) {
     return (await lireDocs(pool, rid, 'employes')).filter((d) => d.donnees.supprime !== true);
   }
@@ -213,18 +231,98 @@ export function routesComptes(pool, cfg) {
     res.status(201).json({ code, expire: expire.toISOString(), nom, type, admin: estAdmin, roles });
   });
 
+  // Retrait d'un appareil : il est déconnecté et passe dans l'historique
+  // (dates de liaison et de retrait, auteur, motif).
   r.delete('/appareils/:id', appareil, admin, async (req, res) => {
     const { rid } = req.appareil;
     const id = texte(req.params.id, 36);
+    const motif = texte(req.body?.motif, 200);
     if (id === req.appareil.id) throw new ErreurApi(400, 'Retirez cet appareil depuis un autre appareil.');
-    const [r2] = await pool.query('UPDATE appareils SET revoque = 1 WHERE id = ? AND restaurant_id = ?', [id, rid]);
-    if (!r2.affectedRows) throw new ErreurApi(404, 'Appareil introuvable.');
-    const [[a]] = await pool.query('SELECT nom FROM appareils WHERE id = ?', [id]);
+    const [r2] = await pool.query(
+      'UPDATE appareils SET revoque = 1, revoque_le = CURRENT_TIMESTAMP(3), revoque_par = ? WHERE id = ? AND restaurant_id = ? AND revoque = 0',
+      [req.session.nom.slice(0, 80), id, rid],
+    );
+    if (!r2.affectedRows) throw new ErreurApi(404, 'Appareil introuvable ou déjà retiré.');
+    const [[a]] = await pool.query('SELECT nom, cree_le, vu_le FROM appareils WHERE id = ?', [id]);
     await ecrireServeur(pool, rid, [
-      { chemin: `appareils/${id}`, donnees: { revoque: true, revoqueLe: horodatage() }, fusion: true },
-      audit(rid, req.session.nom, 'appareil_retire', a.nom),
+      {
+        chemin: `appareils/${id}`,
+        donnees: {
+          revoque: true,
+          revoqueLe: horodatage(),
+          revoquePar: req.session.nom,
+          revoqueParId: req.session.sub,
+          revoqueDepuis: req.appareil.nom,
+          motifRetrait: motif,
+          ...(a.vu_le ? { vuLe: horodatage(new Date(a.vu_le).getTime()) } : {}),
+        },
+        fusion: true,
+      },
+      audit(rid, req.session.nom, 'appareil_retire', motif ? `${a.nom} — ${motif}` : a.nom),
     ]);
     res.json({ ok: true });
+  });
+
+  // --- Réinitialisation des données du restaurant (zone sensible).
+  // Administrateur connecté en ligne + code PIN ressaisi (blocage après
+  // 5 erreurs) + mot de confirmation. Les documents effacés sont archivés
+  // côté serveur ; tous les appareils effacent leur copie locale.
+  r.post('/reinitialisation', limiteReinit, appareil, admin, async (req, res) => {
+    const { rid } = req.appareil;
+    const portee = req.body?.portee === 'tout' ? 'tout' : req.body?.portee === 'activite' ? 'activite' : null;
+    if (!portee) throw new ErreurApi(400, 'Choisissez ce qu’il faut effacer.');
+    if (texte(req.body?.confirmation, 20).toUpperCase() !== 'EFFACER') throw new ErreurApi(400, 'Tapez le mot EFFACER pour confirmer.');
+    const pin = texte(req.body?.pin, 12);
+    const employe = await lireDoc(pool, rid, `employes/${req.session.sub}`);
+    if (!employe || employe.supprime || employe.actif === false || employe.role !== 'admin') throw new ErreurApi(403, 'Réservé à l’administrateur.', 'interdit');
+    await controlerPin(rid, req.session.sub, employe, pin, req.appareil.nom);
+    const stockAZero = req.body?.stockAZero === true;
+    const collections = portee === 'tout' ? [...ACTIVITE, ...CARTE] : ACTIVITE;
+
+    const id = crypto.randomUUID();
+    const resultat = await transaction(pool, async (cx) => {
+      let n = await verrouillerResto(cx, rid);
+      const [[{ epoque }]] = await cx.query('SELECT epoque FROM restaurants WHERE id = ?', [rid]);
+      const nouvelle = Number(epoque) + 1;
+      await cx.query(
+        'INSERT INTO reinitialisations (id, restaurant_id, portee, par_id, par_nom, appareil, epoque) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, rid, portee, req.session.sub, req.session.nom.slice(0, 80), req.appareil.nom.slice(0, 80), nouvelle],
+      );
+      await cx.query(
+        `INSERT INTO documents_archives (reinit_id, restaurant_id, chemin, collection, donnees, rev)
+         SELECT ?, restaurant_id, chemin, collection, donnees, rev FROM documents WHERE restaurant_id = ? AND collection IN (?)`,
+        [id, rid, collections],
+      );
+      const [suppr] = await cx.query('DELETE FROM documents WHERE restaurant_id = ? AND collection IN (?)', [rid, collections]);
+      const nb = suppr.affectedRows;
+      await cx.query('UPDATE reinitialisations SET nb_documents = ? WHERE id = ?', [nb, id]);
+      if (portee === 'activite') {
+        // Tables libérées, compteurs de ventes (et stock si demandé) remis à zéro.
+        for (const d of await lireDocs(cx, rid, 'tables')) {
+          await ecrireDoc(cx, rid, d.chemin, { ...d.donnees, statut: 'libre', idSession: null }, ++n);
+        }
+        for (const d of await lireDocs(cx, rid, 'articles')) {
+          await ecrireDoc(cx, rid, d.chemin, { ...d.donnees, nbVentes: 0, ...(stockAZero ? { stock: 0, vides: 0 } : {}) }, ++n);
+        }
+      }
+      const trace = {
+        faiteLe: horodatage(),
+        par: req.session.nom,
+        parId: req.session.sub,
+        appareil: req.appareil.nom,
+        portee,
+        stockAZero: portee === 'activite' && stockAZero,
+        nbDocuments: nb,
+        epoque: nouvelle,
+      };
+      await ecrireDoc(cx, rid, `reinitialisations/${id}`, trace, ++n);
+      const a = audit(rid, req.session.nom, 'reinitialisation', `${portee === 'tout' ? 'Tout effacé' : 'Activité effacée'} : ${nb} enregistrement(s)`);
+      await ecrireDoc(cx, rid, a.chemin, a.donnees, ++n);
+      await cx.query('UPDATE restaurants SET rev = ?, epoque = ? WHERE id = ?', [n, nouvelle, rid]);
+      return { rev: n, epoque: nouvelle, nb };
+    });
+    annoncer(rid, resultat.rev);
+    res.json({ ok: true, id, epoque: resultat.epoque, nbDocuments: resultat.nb, portee });
   });
 
   return r;

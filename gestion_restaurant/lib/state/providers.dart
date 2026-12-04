@@ -260,6 +260,8 @@ final horlogeProvider = StreamProvider<DateTime>((ref) async* {
 /// démarrage par ServeurApi ou ServeurDemo.
 final serveurAppareilsProvider = Provider<ServeurAppareils>((ref) => throw UnimplementedError());
 
+DateTime? _date(Object? v) => v is Timestamp ? v.toDate() : (v is DateTime ? v : null);
+
 class Appareil {
   final String uid;
   final String nom;
@@ -268,8 +270,20 @@ class Appareil {
   final bool actif;
   final DateTime? lieLe;
   final Set<Role>? postes;
+
+  // Historique du retrait.
+  final DateTime? retireLe;
+  final String retirePar;
+  final String retireDepuis;
+  final String motifRetrait;
+  final DateTime? vuLe;
   const Appareil({
     this.postes,
+    this.retireLe,
+    this.retirePar = '',
+    this.retireDepuis = '',
+    this.motifRetrait = '',
+    this.vuLe,
     required this.uid,
     required this.nom,
     required this.type,
@@ -279,7 +293,6 @@ class Appareil {
   });
   factory Appareil.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data()!;
-    final l = m['lieLe'];
     return Appareil(
       uid: d.id,
       nom: m['nom'] as String? ?? 'Appareil',
@@ -287,10 +300,62 @@ class Appareil {
       admin: m['admin'] as bool? ?? false,
       actif: m['revoque'] != true && m['actif'] != false,
       postes: lirePostes(m['roles']),
-      lieLe: l is Timestamp ? l.toDate() : (l is DateTime ? l : null),
+      lieLe: _date(m['lieLe']),
+      retireLe: _date(m['revoqueLe']),
+      retirePar: m['revoquePar'] as String? ?? '',
+      retireDepuis: m['revoqueDepuis'] as String? ?? '',
+      motifRetrait: m['motifRetrait'] as String? ?? '',
+      vuLe: _date(m['vuLe']),
+    );
+  }
+
+  /// Durée pendant laquelle l'appareil est resté lié.
+  Duration? get dureeLiaison => (lieLe == null || retireLe == null) ? null : retireLe!.difference(lieLe!);
+}
+
+/// Trace d'une réinitialisation des données du restaurant.
+class Reinitialisation {
+  final String id;
+  final DateTime? faiteLe;
+  final String par;
+  final String appareil;
+  final PorteeReinitialisation portee;
+  final bool stockAZero;
+  final int nbDocuments;
+  const Reinitialisation({
+    required this.id,
+    required this.faiteLe,
+    required this.par,
+    required this.appareil,
+    required this.portee,
+    required this.stockAZero,
+    required this.nbDocuments,
+  });
+  factory Reinitialisation.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data()!;
+    return Reinitialisation(
+      id: d.id,
+      faiteLe: _date(m['faiteLe']),
+      par: m['par'] as String? ?? '',
+      appareil: m['appareil'] as String? ?? '',
+      portee: PorteeReinitialisation.values.asNameMap()[m['portee']] ?? PorteeReinitialisation.activite,
+      stockAZero: m['stockAZero'] == true,
+      nbDocuments: (m['nbDocuments'] as num?)?.toInt() ?? 0,
     );
   }
 }
+
+final reinitialisationsProvider = StreamProvider<List<Reinitialisation>>(
+  (ref) => ref
+      .watch(dbProvider)
+      .col('reinitialisations')
+      .snapshots()
+      .map(
+        (q) =>
+            q.docs.map(Reinitialisation.fromDoc).toList()
+              ..sort((a, b) => (b.faiteLe ?? DateTime(2000)).compareTo(a.faiteLe ?? DateTime(2000))),
+      ),
+);
 
 final appareilsProvider = StreamProvider<List<Appareil>>(
   (ref) => ref

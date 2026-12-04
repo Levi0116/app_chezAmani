@@ -13,6 +13,7 @@ import { alerteStock, messageDemande, messageStock, notification, rapportJour } 
 import { transaction } from './bd.js';
 import { annoncer, ecrireDoc, finirRevision, lireDoc, lireDocs, signaux, verrouillerResto } from './documents.js';
 import { refus } from './regles.js';
+import { ErreurApi } from './securite.js';
 import { appliquer } from './valeurs.js';
 
 const CHEMIN = /^(@|[A-Za-z]+\/[A-Za-z0-9_-]{1,64}(\/[A-Za-z]+\/[A-Za-z0-9_-]{1,64})?)$/;
@@ -69,7 +70,7 @@ async function appliquerLot(cx, rid, lot, admin, rev) {
   return { ok: true };
 }
 
-export async function push(pool, rid, lots, estAdmin) {
+export async function push(pool, rid, lots, estAdmin, epoque = null) {
   if (!Array.isArray(lots) || lots.length > 200) throw new Error('lots invalides');
   const resultats = [];
   let derniere = 0;
@@ -80,6 +81,13 @@ export async function push(pool, rid, lots, estAdmin) {
     }
     const r = await transaction(pool, async (cx) => {
       const rev = { n: await verrouillerResto(cx, rid) };
+      // Réinitialisation validée pendant l'envoi : les anciennes écritures ne passent pas.
+      if (epoque !== null) {
+        const [[e]] = await cx.query('SELECT epoque FROM restaurants WHERE id = ?', [rid]);
+        if (Number(e.epoque) !== epoque) {
+          throw new ErreurApi(409, 'Les données du restaurant ont été réinitialisées.', 'reinitialise', { epoque: Number(e.epoque) });
+        }
+      }
       const [deja] = await cx.query('SELECT resultat FROM lots_appliques WHERE restaurant_id = ? AND id_lot = ?', [rid, lot.id]);
       if (deja.length) {
         const ancien = typeof deja[0].resultat === 'string' ? JSON.parse(deja[0].resultat) : deja[0].resultat;

@@ -1,6 +1,6 @@
 {
   "name": "amani-serveur",
-  "version": "2.0.0",
+  "version": "2.3.0",
   "private": true,
   "description": "Serveur Node.js + MySQL de la plateforme Restaurant Chez les Amani (API, synchronisation hors ligne, PWA)",
   "type": "module",

@@ -13,14 +13,29 @@ export function exigerAppareil(pool) {
     const m = /^Appareil ([A-Za-z0-9_-]{20,})$/.exec(entete);
     if (!m) throw new ErreurApi(401, 'Appareil non lié.', 'appareil_absent');
     const [r] = await pool.query(
-      'SELECT id, restaurant_id, nom, type, admin, revoque, roles FROM appareils WHERE jeton_empreinte = ?',
+      `SELECT a.id, a.restaurant_id, a.nom, a.type, a.admin, a.revoque, a.roles, r.epoque
+         FROM appareils a JOIN restaurants r ON r.id = a.restaurant_id WHERE a.jeton_empreinte = ?`,
       [empreinte(m[1])],
     );
     if (!r.length || r[0].revoque) throw new ErreurApi(401, 'Cet appareil a été retiré ou n’est pas lié.', 'appareil_revoque');
-    req.appareil = { id: r[0].id, rid: r[0].restaurant_id, nom: r[0].nom, type: r[0].type, admin: !!r[0].admin, roles: lireRoles(r[0].roles) };
+    req.appareil = { id: r[0].id, rid: r[0].restaurant_id, nom: r[0].nom, type: r[0].type, admin: !!r[0].admin, roles: lireRoles(r[0].roles), epoque: Number(r[0].epoque ?? 0) };
     pool.query('UPDATE appareils SET vu_le = CURRENT_TIMESTAMP(3) WHERE id = ?', [r[0].id]).catch(() => {});
     next();
   };
+}
+
+/**
+ * Époque des données connue de l'appareil (en-tête `X-Epoque`). Après une
+ * réinitialisation, l'époque du restaurant augmente : un appareil resté sur
+ * l'ancienne doit effacer sa copie locale (et ses écritures en attente)
+ * avant de se synchroniser de nouveau.
+ */
+export function exigerEpoque(req, _res, next) {
+  const connue = Number.parseInt(req.get('x-epoque') ?? '0', 10) || 0;
+  if (connue !== req.appareil.epoque) {
+    throw new ErreurApi(409, 'Les données du restaurant ont été réinitialisées.', 'reinitialise', { epoque: req.appareil.epoque });
+  }
+  next();
 }
 
 /** Session employé valide maintenant (sinon null). */

@@ -11,7 +11,7 @@ import { champsModifies } from './valeurs.js';
 
 const PARAMETRAGE = new Set(['zones', 'categories', 'fournisseurs', 'depenses', 'historiquePrix', 'recettes']);
 const JOURNAUX = new Set(['encaissements', 'mouvementsStock', 'mouvementsConsignes', 'journalAudit', 'livraisons']);
-const SERVEUR_SEUL = new Set(['employes', 'appareils', 'rapportsJour', 'config']);
+const SERVEUR_SEUL = new Set(['employes', 'appareils', 'rapportsJour', 'config', 'reinitialisations']);
 
 const seulement = (modifies, permis) => modifies.every((c) => permis.includes(c));
 

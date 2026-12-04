@@ -2,6 +2,23 @@
 
 Format : `majeure.mineure.correctif` (section 9.1 du cahier des charges). La version de l'application est dans `pubspec.yaml` ; la version proposée aux appareils se règle dans `serveur/.env` (`VERSION_DERNIERE`, `VERSION_MINIMALE`).
 
+## 2.3.0 — Réinitialisation sécurisée, historique des appareils
+
+### Appareils
+- La page **Appareils** sépare les **appareils actifs** et l'**historique des appareils retirés**.
+- Retrait avec **motif** (Perdu, Volé, Remplacé, En panne, Plus utilisé, Lié en double + précision).
+- **Fiche d'un appareil** : liaison (type, poste, date et heure, dernière activité) et retrait (date et heure, auteur, appareil d'où il a été retiré, motif, durée d'utilisation). Le retrait est noté dans le journal d'audit.
+
+### Réinitialisation (Contrôle → Réinitialisation)
+- **Réinitialiser cet appareil** : efface sa copie locale et la retélécharge (rien n'est effacé ailleurs). Code PIN exigé.
+- **Réinitialiser les données du restaurant** : « Effacer l'activité » (option stock à zéro) ou « Tout effacer ». Comptes, appareils et paramètres toujours gardés.
+- Sécurité : administrateur connecté en ligne, mot EFFACER, **code PIN vérifié par le serveur** (blocage 15 min après 5 erreurs, 10 essais / 15 min), copie archivée sur le serveur, historique des réinitialisations.
+- Tous les appareils effacent automatiquement leur copie locale à leur prochaine connexion ; les écritures antérieures sont refusées par le serveur.
+
+### Hébergement
+- **Serveur ET application à mettre à jour** (nouvelles colonnes et tables créées automatiquement au démarrage).
+- Guide PDF : `GUIDE_REINITIALISATION_APPAREILS.pdf`.
+
 ## 2.2.0 — Addition et facture séparées, moyens de paiement
 
 ### Caisse

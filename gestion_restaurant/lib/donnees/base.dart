@@ -268,6 +268,17 @@ class BaseLocale {
     await stockage.supprimerTout([for (final id in resultats.keys) 'l:$id']);
   }
 
+  /// Mode démonstration : efface des documents de la copie locale
+  /// (réinitialisation simulée, sans serveur).
+  Future<void> effacerLocalement(bool Function(String chemin) cible) async {
+    final chemins = _base.keys.where(cible).toSet();
+    for (final c in chemins) {
+      _base.remove(c);
+    }
+    await stockage.supprimerTout([for (final c in chemins) 'd:$c']);
+    _recalculer(chemins);
+  }
+
   /// Mode démonstration : tout est accepté tout de suite, sans serveur.
   Future<void> accepterLocalement() async {
     final maintenant = DateTime.now().millisecondsSinceEpoch;

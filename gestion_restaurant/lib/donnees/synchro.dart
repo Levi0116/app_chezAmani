@@ -33,6 +33,9 @@ class Synchro {
   /// Appelé si le serveur indique que cet appareil a été retiré.
   void Function()? surAppareilRetire;
 
+  /// Appelé si les données du restaurant ont été réinitialisées (nouvelle époque).
+  void Function(int epoque)? surReinitialisation;
+
   final ValueNotifier<EtatSynchro> etat = ValueNotifier(const EtatSynchro());
   bool _actif = false;
   Completer<void>? _reveil;
@@ -99,6 +102,10 @@ class Synchro {
     if (e is ErreurApi && e.appareilRetire) {
       _actif = false;
       surAppareilRetire?.call();
+    }
+    if (e is ErreurApi && e.reinitialise) {
+      _actif = false;
+      surReinitialisation?.call(e.epoque);
     }
     etat.value = etat.value.copier(enLigne: e is ErreurApi && !e.horsLigne);
     if (e is ErreurApi && e.horsLigne) etat.value = etat.value.copier(enLigne: false);

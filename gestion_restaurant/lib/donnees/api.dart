@@ -7,9 +7,16 @@ class ErreurApi implements Exception {
   final int statut;
   final String message;
   final String code;
-  ErreurApi(this.statut, this.message, [this.code = 'erreur']);
+
+  /// Champs supplémentaires de la réponse (ex. `epoque`).
+  final Map<String, dynamic> details;
+  ErreurApi(this.statut, this.message, [this.code = 'erreur', this.details = const {}]);
   bool get horsLigne => statut == 0;
   bool get appareilRetire => code == 'appareil_revoque' || code == 'appareil_absent';
+
+  /// Les données du restaurant ont été réinitialisées : la copie locale doit être effacée.
+  bool get reinitialise => code == 'reinitialise';
+  int get epoque => (details['epoque'] as num?)?.toInt() ?? 0;
   @override
   String toString() => message;
 }
@@ -21,6 +28,9 @@ class Api {
   final http.Client _http;
   String? jetonAppareil;
   String? session;
+
+  /// Époque des données connue de l'appareil (augmente à chaque réinitialisation).
+  int epoque = 0;
 
   Api({Uri? base, http.Client? client, this.jetonAppareil})
     : base = base ?? Uri.base.resolve('/api/'),
@@ -62,6 +72,7 @@ class Api {
     'content-type': 'application/json',
     if (jetonAppareil != null) 'authorization': 'Appareil $jetonAppareil',
     if (session != null) 'x-session': session!,
+    'x-epoque': '$epoque',
   };
 
   Future<Map<String, dynamic>> appel(String methode, String chemin, {Object? corps, Duration delai = const Duration(seconds: 20)}) async {
@@ -81,7 +92,7 @@ class Api {
       throw ErreurApi(r.statusCode, 'Réponse inattendue du serveur (${r.statusCode}).');
     }
     if (r.statusCode >= 400) {
-      throw ErreurApi(r.statusCode, json['erreur'] as String? ?? 'Erreur ${r.statusCode}', json['code'] as String? ?? 'erreur');
+      throw ErreurApi(r.statusCode, json['erreur'] as String? ?? 'Erreur ${r.statusCode}', json['code'] as String? ?? 'erreur', json);
     }
     return json;
   }
@@ -98,7 +109,9 @@ class Api {
 
   Future<Map<String, dynamic>> creerCodeLiaison({required String type, required String nom, bool admin = false, List<String>? roles}) =>
       appel('POST', 'appareils/codes', corps: {'type': type, 'nom': nom, 'admin': admin, 'roles': ?roles});
-  Future<Map<String, dynamic>> retirerAppareil(String id) => appel('DELETE', 'appareils/$id');
+  Future<Map<String, dynamic>> retirerAppareil(String id, {String motif = ''}) => appel('DELETE', 'appareils/$id', corps: {'motif': motif});
+  Future<Map<String, dynamic>> reinitialiser({required String portee, required String pin, required bool stockAZero}) =>
+      appel('POST', 'reinitialisation', corps: {'portee': portee, 'pin': pin, 'confirmation': 'EFFACER', 'stockAZero': stockAZero}, delai: const Duration(seconds: 60));
 
   Future<Map<String, dynamic>> pull(int depuis) => appel('GET', 'sync/pull?depuis=$depuis', delai: const Duration(seconds: 60));
   Future<Map<String, dynamic>> attendre(int depuis) => appel('GET', 'sync/attendre?depuis=$depuis', delai: const Duration(seconds: 40));

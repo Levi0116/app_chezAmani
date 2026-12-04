@@ -10,10 +10,11 @@ export const DUREE_CODE_MIN = 15;
 const ITERATIONS = 120_000;
 
 export class ErreurApi extends Error {
-  constructor(statut, message, code = 'erreur') {
+  constructor(statut, message, code = 'erreur', details = undefined) {
     super(message);
     this.statut = statut;
     this.code = code;
+    this.details = details;
   }
 }
 

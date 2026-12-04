@@ -221,5 +221,82 @@ describe('API', () => {
     assert.equal(nouvelle.statut, 200);
     assert.equal((await t.appel('DELETE', `/appareils/${nouvelle.corps.appareil.id}`, { jeton: caisse.jeton, session })).statut, 200);
     assert.equal((await t.appel('GET', '/sync/pull', { jeton: nouvelle.corps.jeton })).statut, 401);
+    // Historique : qui a retiré l'appareil, quand, depuis où et pourquoi.
+    const doc = (await t.appel('GET', '/sync/pull?depuis=0', { jeton: caisse.jeton })).corps.docs.find((d) => d.chemin === `appareils/${nouvelle.corps.appareil.id}`).donnees;
+    assert.equal(doc.revoque, true);
+    assert.equal(doc.revoquePar, 'Patron');
+    assert.equal(doc.revoqueDepuis, 'caisse test');
+    assert.ok(doc.lieLe.__t <= doc.revoqueLe.__t);
+    const deja = await t.appel('DELETE', `/appareils/${nouvelle.corps.appareil.id}`, { jeton: caisse.jeton, session, corps: { motif: 'x' } });
+    assert.equal(deja.statut, 404, 'déjà retiré : la date de retrait ne change pas');
+  });
+
+  test('retrait avec motif : gardé dans l’historique et le journal', async () => {
+    const session = (await t.connecter(caisse.jeton, t.idAdmin, PIN_ADMIN)).corps.session;
+    const code = await t.appel('POST', '/appareils/codes', { jeton: caisse.jeton, session, corps: { type: 'tablette', nom: 'Tablette perdue' } });
+    const tab = (await t.appel('POST', '/liaison', { corps: { code: code.corps.code } })).corps;
+    await t.appel('GET', '/appareil', { jeton: tab.jeton });
+    const r = await t.appel('DELETE', `/appareils/${tab.appareil.id}`, { jeton: caisse.jeton, session, corps: { motif: 'Tablette volée' } });
+    assert.equal(r.statut, 200);
+    const docs = (await t.appel('GET', '/sync/pull?depuis=0', { jeton: caisse.jeton })).corps.docs;
+    const doc = docs.find((d) => d.chemin === `appareils/${tab.appareil.id}`).donnees;
+    assert.equal(doc.motifRetrait, 'Tablette volée');
+    assert.ok(doc.vuLe, 'dernière activité connue');
+    assert.ok(docs.some((d) => d.chemin.startsWith('journalAudit/') && d.donnees.detail === 'Tablette perdue — Tablette volée'));
+  });
+
+  test('réinitialisation : PIN exigé, données archivées, appareils remis à zéro', async () => {
+    const push = (jeton, l, epoque) => t.appel('POST', '/sync/push', { jeton, corps: { lots: [l] }, entetes: epoque === undefined ? {} : { 'x-epoque': String(epoque) } });
+    await push(tablette.jeton, lot(t.idServeuse, [
+      { type: 'set', chemin: 'sessions/s9', donnees: { numeroTable: 1, statut: 'ouverte' } },
+      { type: 'update', chemin: 'tables/t1', donnees: { statut: 'occupee', idSession: 's9' } },
+    ]));
+    const corps = { portee: 'activite', confirmation: 'EFFACER', pin: PIN_ADMIN };
+    const serveuse = (await t.connecter(tablette.jeton, t.idServeuse, PIN_SERVEUSE)).corps.session;
+    assert.equal((await t.appel('POST', '/reinitialisation', { jeton: tablette.jeton, session: serveuse, corps })).statut, 403, 'réservé à l’administrateur');
+    assert.equal((await t.appel('POST', '/reinitialisation', { jeton: telephone.jeton, corps })).statut, 401, 'session en ligne exigée');
+    const session = (await t.connecter(caisse.jeton, t.idAdmin, PIN_ADMIN)).corps.session;
+    const appel = (c) => t.appel('POST', '/reinitialisation', { jeton: caisse.jeton, session, corps: { ...corps, ...c } });
+    assert.equal((await appel({ confirmation: 'oui' })).statut, 400);
+    const faux = await appel({ pin: '000001' });
+    assert.equal(faux.statut, 401);
+    assert.match(faux.corps.erreur, /incorrect/);
+    const nbAvant = (await t.appel('GET', '/sync/pull?depuis=0', { jeton: caisse.jeton })).corps.docs.length;
+
+    const ok = await appel({});
+    assert.equal(ok.statut, 200);
+    assert.equal(ok.corps.epoque, 1);
+    assert.ok(ok.corps.nbDocuments > 0);
+    const [[arch]] = await t.pool.query('SELECT COUNT(*) AS n FROM documents_archives WHERE reinit_id = ?', [ok.corps.id]);
+    assert.equal(Number(arch.n), ok.corps.nbDocuments, 'tout ce qui est effacé est archivé');
+
+    // Un appareil resté sur l'ancienne époque doit d'abord effacer sa copie.
+    const ancien = await t.appel('GET', '/sync/pull?depuis=0', { jeton: tablette.jeton });
+    assert.equal(ancien.statut, 409);
+    assert.equal(ancien.corps.code, 'reinitialise');
+    assert.equal(ancien.corps.epoque, 1);
+    const ecritureAncienne = await push(tablette.jeton, lot(t.idServeuse, [{ type: 'set', chemin: 'sessions/s10', donnees: { numeroTable: 1 } }]), 0);
+    assert.equal(ecritureAncienne.statut, 409, 'les écritures faites avant la réinitialisation sont refusées');
+
+    const docs = (await t.appel('GET', '/sync/pull?depuis=0', { jeton: tablette.jeton, entetes: { 'x-epoque': '1' } })).corps.docs;
+    const chemins = docs.map((d) => d.chemin);
+    assert.ok(!chemins.some((c) => /^(sessions|factures|journeesCaisse|notifications)\//.test(c)));
+    assert.ok(chemins.includes(`employes/${t.idAdmin}`) && chemins.includes('articles/flag') && chemins.includes('@'));
+    assert.equal(docs.find((d) => d.chemin === 'tables/t1').donnees.statut, 'libre');
+    assert.equal(docs.find((d) => d.chemin === 'articles/flag').donnees.nbVentes, 0);
+    assert.ok(docs.length < nbAvant);
+    const trace = docs.find((d) => d.chemin.startsWith('reinitialisations/')).donnees;
+    assert.equal(trace.par, 'Patron');
+    assert.equal(trace.portee, 'activite');
+    assert.equal((await t.appel('GET', '/appareil', { jeton: tablette.jeton })).corps.epoque, 1);
+
+    // « Tout effacer » : la carte et les tables partent aussi, les comptes restent.
+    const tout = await t.appel('POST', '/reinitialisation', { jeton: caisse.jeton, session, corps: { ...corps, portee: 'tout' } });
+    assert.equal(tout.corps.epoque, 2);
+    const reste = (await t.appel('GET', '/sync/pull?depuis=0', { jeton: caisse.jeton, entetes: { 'x-epoque': '2' } })).corps.docs.map((d) => d.chemin);
+    assert.ok(!reste.includes('articles/flag') && !reste.includes('tables/t1'));
+    assert.ok(reste.includes(`employes/${t.idServeuse}`));
+    assert.equal(reste.filter((c) => c.startsWith('reinitialisations/')).length, 2, 'l’historique des réinitialisations reste');
+    await t.pool.query('DELETE FROM essais_pin');
   });
 });

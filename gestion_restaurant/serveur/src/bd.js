@@ -28,6 +28,10 @@ export async function migrer(pool) {
   // Évolutions de tables déjà créées (version 2.1 : poste des appareils).
   await ajouterColonne(pool, 'appareils', 'roles', "VARCHAR(100) NOT NULL DEFAULT ''");
   await ajouterColonne(pool, 'codes_liaison', 'roles', "VARCHAR(100) NOT NULL DEFAULT ''");
+  // Version 2.3 : réinitialisation (époque des données) et historique des retraits.
+  await ajouterColonne(pool, 'restaurants', 'epoque', 'INT NOT NULL DEFAULT 0');
+  await ajouterColonne(pool, 'appareils', 'revoque_le', 'TIMESTAMP(3) NULL');
+  await ajouterColonne(pool, 'appareils', 'revoque_par', "VARCHAR(80) NOT NULL DEFAULT ''");
 }
 
 async function ajouterColonne(pool, table, colonne, definition) {
