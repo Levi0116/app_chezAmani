@@ -2,6 +2,13 @@
 
 Format : `majeure.mineure.correctif` (section 9.1 du cahier des charges). La version de l'application est dans `pubspec.yaml` ; la version proposée aux appareils se règle dans `serveur/.env` (`VERSION_DERNIERE`, `VERSION_MINIMALE`).
 
+## 2.3.1 — Zones et tables : modifier, déplacer, supprimer
+
+- **Zones** (menu des trois points) : renommer, monter / descendre (ordre d'affichage), supprimer. À la suppression, les tables de la zone sont **déplacées vers une autre zone** ou **supprimées avec elle**.
+- **Tables** (toucher une table) : modifier le numéro, la zone et le nombre de places, désactiver / réactiver, supprimer.
+- Sécurités : tables occupées non supprimables ni renommables, noms de zone et numéros de table uniques, actions notées dans le journal d'audit. Les anciennes factures gardent le numéro de table.
+- Seule l'application LWS est à remplacer (serveur inchangé).
+
 ## 2.3.0 — Réinitialisation sécurisée, historique des appareils
 
 ### Appareils

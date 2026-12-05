@@ -85,7 +85,7 @@ final zonesProvider = StreamProvider<List<Zone>>(
       .watch(dbProvider)
       .zones
       .snapshots()
-      .map((q) => _docs(q, Zone.fromDoc)..sort((a, b) => a.ordre.compareTo(b.ordre))),
+      .map((q) => _docs(q, Zone.fromDoc).where((z) => !z.supprimee).toList()..sort((a, b) => a.ordre.compareTo(b.ordre))),
 );
 
 final tablesProvider = StreamProvider<List<TableResto>>(
@@ -94,7 +94,7 @@ final tablesProvider = StreamProvider<List<TableResto>>(
       .tables
       .snapshots()
       .map(
-        (q) => _docs(q, TableResto.fromDoc)
+        (q) => _docs(q, TableResto.fromDoc).where((t) => !t.supprimee).toList()
           ..sort((a, b) {
             final c = _num(a.numero).compareTo(_num(b.numero));
             return c != 0 ? c : a.numero.compareTo(b.numero);

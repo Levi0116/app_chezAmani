@@ -217,10 +217,91 @@ class AdminService {
 
   // ----------------------------------------------------------------- Salle
 
-  Future<void> enregistrerZone(Acteur a, {String? id, required String nom, int ordre = 0}) async {
+  Future<void> enregistrerZone(Acteur a, {String? id, required String nom, int? ordre}) async {
     _exigerAdmin(a);
+    final propre = nom.trim();
+    if (propre.isEmpty) throw ErreurMetier('Donnez un nom à la zone.');
+    final zones = await _zones();
+    if (zones.any((z) => z.id != id && z.nom.toLowerCase() == propre.toLowerCase())) {
+      throw ErreurMetier('La zone « $propre » existe déjà.');
+    }
+    final avant = id == null ? null : zones.where((z) => z.id == id).firstOrNull;
     final b = db.fs.batch();
-    b.set(db.zones.doc(id ?? db.nouvelId()), {'nom': nom, 'ordre': ordre}, SetOptions(merge: true));
+    b.set(db.zones.doc(id ?? db.nouvelId()), {
+      'nom': propre,
+      'ordre': ?(ordre ?? (id == null ? zones.length : null)),
+    }, SetOptions(merge: true));
+    if (avant != null && avant.nom != propre) db.audit(b, a, 'zone_renommee', '${avant.nom} → $propre');
+    await db.envoyerSansBloquer(b);
+  }
+
+  Future<List<Zone>> _zones() async =>
+      (await db.zones.get()).docs.map(Zone.fromDoc).where((z) => !z.supprimee).toList()..sort((x, y) => x.ordre.compareTo(y.ordre));
+
+  Future<List<TableResto>> _tables() async => (await db.tables.get()).docs.map(TableResto.fromDoc).where((t) => !t.supprimee).toList();
+
+  /// Change l'ordre d'affichage d'une zone (sens : -1 = monter, +1 = descendre).
+  Future<void> deplacerZone(Acteur a, String id, int sens) async {
+    _exigerAdmin(a);
+    final zones = await _zones();
+    final i = zones.indexWhere((z) => z.id == id);
+    final j = i + sens;
+    if (i < 0 || j < 0 || j >= zones.length) return;
+    final z = zones.removeAt(i);
+    zones.insert(j, z);
+    final b = db.fs.batch();
+    for (final (k, x) in zones.indexed) {
+      b.set(db.zones.doc(x.id), {'ordre': k}, SetOptions(merge: true));
+    }
+    await db.envoyerSansBloquer(b);
+  }
+
+  /// Supprime une zone. Ses tables vont dans [versZone], ou sont supprimées
+  /// avec elle si [versZone] est null. Refusé si une de ses tables est occupée.
+  Future<void> supprimerZone(Acteur a, String id, {String? versZone}) async {
+    _exigerAdmin(a);
+    final zones = await _zones();
+    final zone = zones.where((z) => z.id == id).firstOrNull;
+    if (zone == null) throw ErreurMetier('Zone introuvable.');
+    if (versZone != null && (versZone == id || !zones.any((z) => z.id == versZone))) {
+      throw ErreurMetier('Choisissez une autre zone pour ses tables.');
+    }
+    final tables = (await _tables()).where((t) => t.idZone == id).toList();
+    final occupees = tables.where((t) => t.statut != StatutTable.libre).map((t) => t.numero).toList();
+    if (occupees.isNotEmpty) {
+      throw ErreurMetier('Table(s) ${occupees.join(', ')} occupée(s) : encaissez-les avant de supprimer la zone.');
+    }
+    final b = db.fs.batch();
+    for (final t in tables) {
+      b.set(
+        db.tables.doc(t.id),
+        versZone != null ? {'idZone': versZone} : {'supprimee': true, 'active': false, 'supprimeeLe': Timestamp.now()},
+        SetOptions(merge: true),
+      );
+    }
+    b.set(db.zones.doc(id), {'supprimee': true, 'supprimeeLe': Timestamp.now()}, SetOptions(merge: true));
+    final dest = versZone == null ? null : zones.firstWhere((z) => z.id == versZone).nom;
+    db.audit(
+      b,
+      a,
+      'zone_supprimee',
+      tables.isEmpty
+          ? zone.nom
+          : dest != null
+          ? '${zone.nom} (${tables.length} table(s) déplacée(s) vers $dest)'
+          : '${zone.nom} (et ses ${tables.length} table(s))',
+    );
+    await db.envoyerSansBloquer(b);
+  }
+
+  /// Supprime une table libre (elle reste lisible dans les anciennes factures).
+  Future<void> supprimerTable(Acteur a, String id) async {
+    _exigerAdmin(a);
+    final t = TableResto.fromDoc(await db.tables.doc(id).get());
+    if (t.statut != StatutTable.libre) throw ErreurMetier('Table ${t.numero} occupée : encaissez-la avant de la supprimer.');
+    final b = db.fs.batch();
+    b.set(db.tables.doc(id), {'supprimee': true, 'active': false, 'supprimeeLe': Timestamp.now()}, SetOptions(merge: true));
+    db.audit(b, a, 'table_supprimee', 'Table ${t.numero}');
     await db.envoyerSansBloquer(b);
   }
 
@@ -233,6 +314,18 @@ class AdminService {
     bool active = true,
   }) async {
     _exigerAdmin(a);
+    numero = numero.trim();
+    if (numero.isEmpty) throw ErreurMetier('Donnez un numéro ou un nom à la table.');
+    if (capacite < 1) throw ErreurMetier('Nombre de places invalide.');
+    if ((await _tables()).any((t) => t.id != id && t.numero.toLowerCase() == numero.toLowerCase())) {
+      throw ErreurMetier('La table $numero existe déjà.');
+    }
+    if (id != null) {
+      final avant = TableResto.fromDoc(await db.tables.doc(id).get());
+      if (avant.statut != StatutTable.libre && (avant.numero != numero || !active)) {
+        throw ErreurMetier('Table ${avant.numero} occupée : encaissez-la avant de la renommer ou de la désactiver.');
+      }
+    }
     final b = db.fs.batch();
     final ref = db.tables.doc(id ?? db.nouvelId());
     b.set(ref, {

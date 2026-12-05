@@ -1409,84 +1409,438 @@ class _Tables extends ConsumerWidget {
   const _Tables();
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final zones = ref.watch(zonesProvider).value ?? const [];
-    final tables = ref.watch(tablesProvider).value ?? const [];
+    final p = context.pal;
+    final zones = ref.watch(zonesProvider).value ?? const <Zone>[];
+    final tables = ref.watch(tablesProvider).value ?? const <TableResto>[];
     final acteur = ref.watch(acteurProvider)!;
     final svc = ref.read(adminServiceProvider);
+    final sansZone = tables.where((t) => !zones.any((z) => z.id == t.idZone)).toList();
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const EnTetePage(
+        EnTetePage(
           titre: 'Tables et zones',
-          description: 'Salle, terrasse, VIP… Touchez une table pour la désactiver ou la réactiver.',
+          description:
+              'Salle, terrasse, VIP… Les trois points d’une zone : renommer, déplacer, supprimer. '
+              'Touchez une table pour la modifier, la désactiver ou la supprimer.',
+          action: GradientActionButton(
+            label: 'Nouvelle zone',
+            icone: Icons.add_rounded,
+            onPressed: () async {
+              final nom = await demanderTexte(context, 'Nouvelle zone', label: 'Salle, terrasse, VIP…');
+              if (nom == null || !context.mounted) return;
+              await essayer(context, () => svc.enregistrerZone(acteur, nom: nom), succes: 'Zone « $nom » créée');
+            },
+          ),
         ),
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton.icon(
-              icon: const Icon(Icons.add),
-              label: const Text('Zone'),
-              onPressed: () async {
-                final nom = await demanderTexte(context, 'Nouvelle zone', label: 'Salle, terrasse, VIP…');
-                if (nom == null || !context.mounted) return;
-                await essayer(context, () => svc.enregistrerZone(acteur, nom: nom, ordre: zones.length));
-              },
-            ),
-          ],
-        ),
-        for (final z in zones) ...[
+        if (zones.isEmpty)
+          PanneauCaisse(
+            child: Text('Aucune zone : créez-en une pour y ajouter des tables.', style: AppTypo.etiquette(p.texteSecondaire, taille: 15)),
+          ),
+        for (final (i, z) in zones.indexed)
           Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Row(
-              children: [
-                Text(z.nom, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(width: 8),
-                TextButton.icon(
-                  icon: const Icon(Icons.add),
-                  label: const Text('Table'),
-                  onPressed: () async {
-                    final num = await demanderTexte(context, 'Nouvelle table (${z.nom})', label: 'Numéro ou nom');
-                    if (num == null || !context.mounted) return;
-                    if (tables.any((t) => t.numero == num)) {
-                      afficherMessage(context, 'La table $num existe déjà', erreur: true);
-                      return;
-                    }
-                    await essayer(context, () => svc.enregistrerTable(acteur, numero: num, idZone: z.id));
-                  },
-                ),
-              ],
+            padding: const EdgeInsets.only(bottom: 14),
+            child: _CarteZone(
+              zone: z,
+              tables: tables.where((t) => t.idZone == z.id).toList(),
+              premiere: i == 0,
+              derniere: i == zones.length - 1,
+              onAjouterTable: () => _ajouterTable(context, ref, z),
+              onMenu: (action) => _actionZone(context, ref, z, zones, tables, action),
+              onTable: (t) => _actionTable(context, ref, t, zones),
             ),
           ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        if (sansZone.isNotEmpty)
+          _CarteZone(
+            zone: const Zone(id: '', nom: 'Sans zone'),
+            tables: sansZone,
+            premiere: true,
+            derniere: true,
+            onAjouterTable: null,
+            onMenu: null,
+            onTable: (t) => _actionTable(context, ref, t, zones),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _ajouterTable(BuildContext context, WidgetRef ref, Zone z) async {
+    final r = await showDialog<_FicheTable>(
+      context: context,
+      builder: (_) => _DialogueTable(titre: 'Nouvelle table · ${z.nom}', zones: [z], idZone: z.id),
+    );
+    if (r == null || !context.mounted) return;
+    await essayer(
+      context,
+      () => ref
+          .read(adminServiceProvider)
+          .enregistrerTable(ref.read(acteurProvider)!, numero: r.numero, idZone: r.idZone, capacite: r.capacite),
+      succes: 'Table ${r.numero} ajoutée',
+    );
+  }
+
+  Future<void> _actionZone(BuildContext context, WidgetRef ref, Zone z, List<Zone> zones, List<TableResto> tables, String action) async {
+    final svc = ref.read(adminServiceProvider);
+    final acteur = ref.read(acteurProvider)!;
+    switch (action) {
+      case 'renommer':
+        final nom = await demanderTexte(context, 'Renommer la zone', label: 'Nom de la zone', initial: z.nom);
+        if (nom == null || !context.mounted || nom == z.nom) return;
+        await essayer(
+          context,
+          () => svc.enregistrerZone(acteur, id: z.id, nom: nom),
+          succes: 'Zone renommée',
+        );
+      case 'monter':
+        await essayer(context, () => svc.deplacerZone(acteur, z.id, -1));
+      case 'descendre':
+        await essayer(context, () => svc.deplacerZone(acteur, z.id, 1));
+      case 'supprimer':
+        final siennes = tables.where((t) => t.idZone == z.id).toList();
+        final choix = await showDialog<_ChoixSuppressionZone>(
+          context: context,
+          builder: (_) => _DialogueSupprimerZone(zone: z, nbTables: siennes.length, autres: zones.where((x) => x.id != z.id).toList()),
+        );
+        if (choix == null || !context.mounted) return;
+        await essayer(context, () => svc.supprimerZone(acteur, z.id, versZone: choix.versZone), succes: 'Zone « ${z.nom} » supprimée');
+    }
+  }
+
+  Future<void> _actionTable(BuildContext context, WidgetRef ref, TableResto t, List<Zone> zones) async {
+    final svc = ref.read(adminServiceProvider);
+    final acteur = ref.read(acteurProvider)!;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text('Table ${t.numero}', style: AppTypo.etiquette(ctx.pal.texte, taille: 18, poids: FontWeight.w800)),
+              subtitle: Text(
+                '${t.capacite} places · ${t.active ? 'active' : 'désactivée'}${t.statut != StatutTable.libre ? ' · occupée' : ''}',
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.edit_rounded),
+              title: const Text('Modifier (numéro, zone, places)'),
+              onTap: () => Navigator.pop(ctx, 'modifier'),
+            ),
+            ListTile(
+              leading: Icon(t.active ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+              title: Text(t.active ? 'Désactiver (cachée du plan de salle)' : 'Réactiver'),
+              onTap: () => Navigator.pop(ctx, 'activer'),
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_rounded, color: ctx.pal.erreur),
+              title: Text('Supprimer la table', style: TextStyle(color: ctx.pal.erreur)),
+              onTap: () => Navigator.pop(ctx, 'supprimer'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !context.mounted) return;
+    switch (action) {
+      case 'modifier':
+        final r = await showDialog<_FicheTable>(
+          context: context,
+          builder: (_) => _DialogueTable(titre: 'Modifier la table ${t.numero}', zones: zones, idZone: t.idZone, table: t),
+        );
+        if (r == null || !context.mounted) return;
+        await essayer(
+          context,
+          () => svc.enregistrerTable(acteur, id: t.id, numero: r.numero, idZone: r.idZone, capacite: r.capacite, active: t.active),
+          succes: 'Table modifiée',
+        );
+      case 'activer':
+        await essayer(
+          context,
+          () => svc.enregistrerTable(acteur, id: t.id, numero: t.numero, idZone: t.idZone, capacite: t.capacite, active: !t.active),
+          succes: t.active ? 'Table désactivée' : 'Table réactivée',
+        );
+      case 'supprimer':
+        final ok = await confirmer(
+          context,
+          'Supprimer la table ${t.numero} ?',
+          'Elle disparaît du plan de salle. Les anciennes factures gardent son numéro.',
+        );
+        if (!ok || !context.mounted) return;
+        await essayer(context, () => svc.supprimerTable(acteur, t.id), succes: 'Table ${t.numero} supprimée');
+    }
+  }
+}
+
+class _CarteZone extends StatelessWidget {
+  final Zone zone;
+  final List<TableResto> tables;
+  final bool premiere;
+  final bool derniere;
+  final VoidCallback? onAjouterTable;
+  final void Function(String action)? onMenu;
+  final void Function(TableResto t) onTable;
+  const _CarteZone({
+    required this.zone,
+    required this.tables,
+    required this.premiere,
+    required this.derniere,
+    required this.onAjouterTable,
+    required this.onMenu,
+    required this.onTable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return PanneauCaisse(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              for (final t in tables.where((t) => t.idZone == z.id))
-                InputChip(
-                  label: Text('Table ${t.numero}'),
-                  selected: t.active,
-                  showCheckmark: false,
-                  onPressed: () async {
-                    if (t.statut != StatutTable.libre) {
-                      afficherMessage(context, 'Table occupée', erreur: true);
-                      return;
-                    }
-                    final ok = await confirmer(
-                      context,
-                      'Table ${t.numero}',
-                      t.active ? 'Désactiver cette table ?' : 'Réactiver cette table ?',
-                    );
-                    if (!ok || !context.mounted) return;
-                    await essayer(
-                      context,
-                      () =>
-                          svc.enregistrerTable(acteur, id: t.id, numero: t.numero, idZone: t.idZone, active: !t.active),
-                    );
-                  },
+              Icon(Icons.grid_view_rounded, size: 20, color: p.principale),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${zone.nom}  ·  ${tables.length} table${tables.length > 1 ? 's' : ''}',
+                  style: AppTypo.etiquette(p.texte, taille: 16, poids: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (onAjouterTable != null)
+                TextButton.icon(icon: const Icon(Icons.add_rounded), label: const Text('Table'), onPressed: onAjouterTable),
+              if (onMenu != null)
+                PopupMenuButton<String>(
+                  tooltip: 'Options de la zone',
+                  icon: const Icon(Icons.more_vert_rounded),
+                  onSelected: onMenu,
+                  itemBuilder: (ctx) => [
+                    const PopupMenuItem(
+                      value: 'renommer',
+                      child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Renommer')),
+                    ),
+                    PopupMenuItem(
+                      value: 'monter',
+                      enabled: !premiere,
+                      child: const ListTile(leading: Icon(Icons.arrow_upward_rounded), title: Text('Monter')),
+                    ),
+                    PopupMenuItem(
+                      value: 'descendre',
+                      enabled: !derniere,
+                      child: const ListTile(leading: Icon(Icons.arrow_downward_rounded), title: Text('Descendre')),
+                    ),
+                    PopupMenuItem(
+                      value: 'supprimer',
+                      child: ListTile(
+                        leading: Icon(Icons.delete_rounded, color: ctx.pal.erreur),
+                        title: Text('Supprimer la zone', style: TextStyle(color: ctx.pal.erreur)),
+                      ),
+                    ),
+                  ],
                 ),
             ],
           ),
+          const SizedBox(height: 8),
+          if (tables.isEmpty)
+            Text('Aucune table dans cette zone.', style: AppTypo.etiquette(p.texteSecondaire, taille: 14))
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in tables)
+                  ActionChip(
+                    avatar: Icon(
+                      t.statut != StatutTable.libre
+                          ? Icons.restaurant_rounded
+                          : (t.active ? Icons.table_bar_rounded : Icons.visibility_off_rounded),
+                      size: 18,
+                      color: t.active ? p.principale : p.texteDiscret,
+                    ),
+                    label: Text(
+                      'Table ${t.numero} · ${t.capacite} pl.',
+                      style: TextStyle(
+                        color: t.active ? p.texte : p.texteDiscret,
+                        decoration: t.active ? null : TextDecoration.lineThrough,
+                      ),
+                    ),
+                    tooltip: t.active ? 'Modifier, désactiver ou supprimer' : 'Table désactivée',
+                    onPressed: () => onTable(t),
+                  ),
+              ],
+            ),
         ],
+      ),
+    );
+  }
+}
+
+class _FicheTable {
+  final String numero;
+  final String idZone;
+  final int capacite;
+  const _FicheTable(this.numero, this.idZone, this.capacite);
+}
+
+/// Création / modification d'une table : numéro ou nom, zone, nombre de places.
+class _DialogueTable extends StatefulWidget {
+  final String titre;
+  final List<Zone> zones;
+  final String idZone;
+  final TableResto? table;
+  const _DialogueTable({required this.titre, required this.zones, required this.idZone, this.table});
+  @override
+  State<_DialogueTable> createState() => _DialogueTableState();
+}
+
+class _DialogueTableState extends State<_DialogueTable> {
+  late final _numero = TextEditingController(text: widget.table?.numero ?? '');
+  late final _places = TextEditingController(text: '${widget.table?.capacite ?? 4}');
+  late String _zone = widget.zones.any((z) => z.id == widget.idZone) ? widget.idZone : widget.zones.first.id;
+
+  @override
+  void dispose() {
+    _numero.dispose();
+    _places.dispose();
+    super.dispose();
+  }
+
+  void _valider() {
+    final n = _numero.text.trim();
+    final c = int.tryParse(_places.text.trim()) ?? 0;
+    if (n.isEmpty || c < 1) return;
+    Navigator.pop(context, _FicheTable(n, _zone, c));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.titre),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _numero,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Numéro ou nom (ex. 12, VIP 1)', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _places,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(labelText: 'Nombre de places', border: OutlineInputBorder()),
+            ),
+            if (widget.zones.length > 1) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _zone,
+                decoration: const InputDecoration(labelText: 'Zone', border: OutlineInputBorder()),
+                items: [for (final z in widget.zones) DropdownMenuItem(value: z.id, child: Text(z.nom))],
+                onChanged: (v) => setState(() => _zone = v ?? _zone),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
+        FilledButton(onPressed: _valider, child: const Text('Enregistrer')),
+      ],
+    );
+  }
+}
+
+class _ChoixSuppressionZone {
+  final String? versZone;
+  const _ChoixSuppressionZone(this.versZone);
+}
+
+/// Suppression d'une zone : ses tables sont déplacées vers une autre zone
+/// ou supprimées avec elle.
+class _DialogueSupprimerZone extends StatefulWidget {
+  final Zone zone;
+  final int nbTables;
+  final List<Zone> autres;
+  const _DialogueSupprimerZone({required this.zone, required this.nbTables, required this.autres});
+  @override
+  State<_DialogueSupprimerZone> createState() => _DialogueSupprimerZoneState();
+}
+
+class _DialogueSupprimerZoneState extends State<_DialogueSupprimerZone> {
+  late bool _deplacer = widget.autres.isNotEmpty;
+  late String? _vers = widget.autres.isEmpty ? null : widget.autres.first.id;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final n = widget.nbTables;
+    return AlertDialog(
+      title: Text('Supprimer la zone « ${widget.zone.nom} » ?'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              n == 0
+                  ? 'Cette zone ne contient aucune table.'
+                  : 'Cette zone contient $n table${n > 1 ? 's' : ''}. Que faire de ${n > 1 ? 'ces tables' : 'cette table'} ?',
+              style: AppTypo.etiquette(p.texteSecondaire, taille: 14, poids: FontWeight.w500),
+            ),
+            if (n > 0) ...[
+              const SizedBox(height: 8),
+              RadioGroup<bool>(
+                groupValue: _deplacer,
+                onChanged: (v) => setState(() => _deplacer = v ?? _deplacer),
+                child: Column(
+                  children: [
+                    RadioListTile<bool>(
+                      value: true,
+                      enabled: widget.autres.isNotEmpty,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Les déplacer vers une autre zone'),
+                      subtitle: widget.autres.isEmpty ? const Text('Aucune autre zone : créez-en une d’abord.') : null,
+                    ),
+                    RadioListTile<bool>(
+                      value: false,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('Les supprimer avec la zone', style: TextStyle(color: p.erreur)),
+                    ),
+                  ],
+                ),
+              ),
+              if (_deplacer && widget.autres.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  initialValue: _vers,
+                  decoration: const InputDecoration(labelText: 'Zone de destination', border: OutlineInputBorder()),
+                  items: [for (final z in widget.autres) DropdownMenuItem(value: z.id, child: Text(z.nom))],
+                  onChanged: (v) => setState(() => _vers = v),
+                ),
+            ],
+            const SizedBox(height: 10),
+            Text(
+              'Les tables occupées doivent d’abord être encaissées. Les anciennes factures ne changent pas.',
+              style: AppTypo.etiquette(p.texteSecondaire, taille: 12, poids: FontWeight.w500),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: p.erreur, foregroundColor: Colors.white),
+          onPressed: () => Navigator.pop(context, _ChoixSuppressionZone(n > 0 && _deplacer ? _vers : null)),
+          child: const Text('Supprimer la zone'),
+        ),
       ],
     );
   }

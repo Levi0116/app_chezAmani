@@ -95,7 +95,7 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
   final articles = await _lire(db.articles);
   final categories = {for (final c in await _lire(db.categories)) c['_id'] as String: _t(c['nom'])};
   final zones = {for (final z in await _lire(db.zones)) z['_id'] as String: _t(z['nom'])};
-  final tables = await _lire(db.tables);
+  final tables = (await _lire(db.tables)).where((t) => t['supprimee'] != true).toList();
   final employes = (await _lire(db.employes)).where((e) => e['supprime'] != true).toList();
   final appareils = await _lire(db.appareils);
 

@@ -117,10 +117,13 @@ class Zone {
   final String id;
   final String nom;
   final int ordre;
-  const Zone({required this.id, required this.nom, this.ordre = 0});
+
+  /// Zone supprimée : cachée partout, gardée pour l'historique.
+  final bool supprimee;
+  const Zone({required this.id, required this.nom, this.ordre = 0, this.supprimee = false});
   factory Zone.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data()!;
-    return Zone(id: d.id, nom: m['nom'] as String, ordre: _int(m['ordre']));
+    return Zone(id: d.id, nom: m['nom'] as String, ordre: _int(m['ordre']), supprimee: m['supprimee'] == true);
   }
 }
 
@@ -142,7 +145,11 @@ class TableResto {
     this.statut = StatutTable.libre,
     this.idSession,
     this.active = true,
+    this.supprimee = false,
   });
+
+  /// Table supprimée : cachée partout, gardée pour l'historique (factures).
+  final bool supprimee;
   factory TableResto.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data()!;
     return TableResto(
@@ -153,6 +160,7 @@ class TableResto {
       statut: StatutTable.values.byName(m['statut'] as String? ?? 'libre'),
       idSession: m['idSession'] as String?,
       active: m['active'] as bool? ?? true,
+      supprimee: m['supprimee'] == true,
     );
   }
 }
