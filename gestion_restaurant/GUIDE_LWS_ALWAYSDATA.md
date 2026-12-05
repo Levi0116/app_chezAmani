@@ -328,22 +328,21 @@ Pour chaque tablette :
 
 ## Mettre à jour (quand je vous fournis de nouveaux paquets)
 
-Les nouveaux paquets sont toujours publiés **aux mêmes adresses**. Faites la mise à jour le matin, hors service, **le serveur d'abord**.
+Faites la mise à jour le matin, hors service. Le paquet du serveur est **inclus dans le zip LWS** (dossier `maj/`) : rien à envoyer chez alwaysdata, le serveur le télécharge lui-même depuis votre site.
 
-**1. Serveur (alwaysdata)** : dans le terminal SSH (« par le Web » ou PowerShell), copiez-collez :
+**1. Application (LWS)** : gestionnaire de fichiers LWS → dossier du site → envoyez `amani-front-lws.zip` → **Décompresser**, en remplaçant les fichiers existants. Supprimez ensuite le zip. Son `config.json` est déjà réglé sur `chezamani.alwaysdata.net`.
+
+**2. Serveur (alwaysdata)** : ouvrez le terminal SSH (alwaysdata → **Accès distant → SSH** → « SSH par le Web », ou PowerShell : `ssh chezamani@ssh-chezamani.alwaysdata.net`), puis copiez-collez :
 
 ```bash
-cd ~ && curl -L -o amani-serveur-alwaysdata.tar.gz https://raw.githubusercontent.com/Levi0116/Cr-a-Affiches-/ccr-7324c1b1-dnzjuz/gestion_restaurant/livraison/amani-serveur-alwaysdata.tar.gz && tar -xzf amani-serveur-alwaysdata.tar.gz && cd amani-serveur && npm run migrer
+cd ~ && curl -fL -o amani-serveur-alwaysdata.tar.gz https://restaurant-chez-amani.com/maj/amani-serveur-alwaysdata.tar.gz && tar -xzf amani-serveur-alwaysdata.tar.gz && cd amani-serveur && npm run migrer
 ```
 
-Puis interface alwaysdata → **Web → Sites** → icône **Redémarrer**. Vérifiez <https://chezamani.alwaysdata.net/api/sante>. Vos réglages (`.env`) et vos données ne sont jamais touchés.
+Puis interface alwaysdata → **Web → Sites** → icône **Redémarrer**. Vérifiez <https://chezamani.alwaysdata.net/api/sante> (doit afficher `"ok":true`). Vos réglages (`.env`) et vos données ne sont jamais touchés.
 
-**2. Application (LWS)** :
+**3. Nettoyage** : dans le gestionnaire de fichiers LWS, supprimez le dossier `maj/` (il ne sert qu'à cette étape).
 
-1. Téléchargez <https://raw.githubusercontent.com/Levi0116/Cr-a-Affiches-/ccr-7324c1b1-dnzjuz/gestion_restaurant/livraison/amani-front-lws.zip>. Son `config.json` est déjà réglé sur `chezamani.alwaysdata.net`.
-2. Gestionnaire de fichiers LWS → dossier du site → envoyez le zip → **Décompresser**, en remplaçant les fichiers existants. Supprimez ensuite le zip.
-
-**3. Appareils** : ils prennent la nouvelle version à la réouverture de l'application. Si l'ancienne s'affiche encore, fermez-la complètement et rouvrez-la, deux fois si besoin.
+**4. Appareils** : ils prennent la nouvelle version à la réouverture de l'application. Si l'ancienne s'affiche encore, fermez-la complètement et rouvrez-la, deux fois si besoin.
 
 ## Installer l'application en plein écran (téléphone et PC)
 

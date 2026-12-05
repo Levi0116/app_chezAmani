@@ -72,7 +72,9 @@ class Api {
     'content-type': 'application/json',
     if (jetonAppareil != null) 'authorization': 'Appareil $jetonAppareil',
     if (session != null) 'x-session': session!,
-    'x-epoque': '$epoque',
+    // Envoyé seulement après une réinitialisation : un serveur plus ancien
+    // (qui n'autorise pas cet en-tête) reste joignable.
+    if (epoque > 0) 'x-epoque': '$epoque',
   };
 
   Future<Map<String, dynamic>> appel(String methode, String chemin, {Object? corps, Duration delai = const Duration(seconds: 20)}) async {
