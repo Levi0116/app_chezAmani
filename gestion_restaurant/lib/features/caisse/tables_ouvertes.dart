@@ -609,8 +609,33 @@ class _Actions extends ConsumerWidget {
               ],
             ),
           ),
+        // Plus rien à facturer ni à encaisser (articles tous annulés, ou
+        // tout déjà réglé) : la table doit pouvoir être libérée.
+        if (aFacturer.isEmpty && aEncaisser.isEmpty)
+          PanneauCaisse(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const TitreSection(icone: Icons.bolt_rounded, titre: 'Actions'),
+                const SizedBox(height: 8),
+                Text(
+                  factures.isEmpty
+                      ? 'Aucun article à facturer : la table peut être fermée.'
+                      : 'Tout est facturé et réglé : la table peut être fermée.',
+                  style: AppTypo.etiquette(p.texteSecondaire, taille: 14, poids: FontWeight.w500),
+                ),
+                const SizedBox(height: 14),
+                GradientActionButton(
+                  label: 'Fermer la table',
+                  icone: Icons.check_circle_rounded,
+                  hauteur: 60,
+                  onPressed: () => _fermer(context, ref),
+                ),
+              ],
+            ),
+          ),
         if (factures.isNotEmpty) ...[
-          if (aFacturer.isNotEmpty) const SizedBox(height: 16),
+          const SizedBox(height: 16),
           PanneauCaisse(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -634,6 +659,27 @@ class _Actions extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+
+  Future<void> _fermer(BuildContext context, WidgetRef ref) async {
+    final s = session;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(s.aEmporter ? 'Fermer ${s.numeroTable} ?' : 'Fermer la table ${s.numeroTable} ?'),
+        content: const Text('Il ne reste rien à payer. La table sera libérée.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Fermer la table')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await essayer(
+      context,
+      () => ref.read(caisseServiceProvider).fermerTableSoldee(ref.read(acteurProvider)!, s),
+      succes: 'Table libérée',
     );
   }
 

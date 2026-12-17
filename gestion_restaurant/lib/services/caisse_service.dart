@@ -271,8 +271,12 @@ class CaisseService {
     await db.envoyerSansBloquer(b);
   }
 
-  /// Si toutes les lignes sont facturées et toutes les factures réglées,
-  /// l'addition est close et la table redevient libre.
+  /// Si toutes les lignes sont facturées (ou annulées) et toutes les
+  /// factures réglées, l'addition est close et la table redevient libre.
+  ///
+  /// Le contrôle porte sur les lignes et non sur le statut « facturée » de
+  /// la session : une table facturée en plusieurs fois, ou dont les derniers
+  /// articles ont été annulés après une facture partielle, se libère aussi.
   Future<void> _libererSiSoldee(
     WriteBatch b,
     String idSession,
@@ -280,7 +284,9 @@ class CaisseService {
     StatutFacture nouveauStatut,
   ) async {
     final s = SessionTable.fromDoc(await db.sessions.doc(idSession).get());
-    if (s.statut != StatutSession.facturee) return;
+    if (!s.enCours) return;
+    final lignes = await lignesSession(idSession);
+    if (lignes.any((l) => !l.annulee && l.idFacture == null)) return;
     final fact = await db.factures.where('idSession', isEqualTo: idSession).get();
     final toutesReglees = fact.docs.every(
       (d) => d.id == idFactureReglee || d.data()['statut'] != StatutFacture.emise.name,
@@ -289,13 +295,44 @@ class CaisseService {
     final credit =
         nouveauStatut == StatutFacture.credit ||
         fact.docs.any((d) => d.id != idFactureReglee && d.data()['statut'] == StatutFacture.credit.name);
-    b.update(db.sessions.doc(idSession), {
+    _clore(b, s, credit: credit);
+  }
+
+  void _clore(WriteBatch b, SessionTable s, {bool credit = false}) {
+    b.update(db.sessions.doc(s.id), {
       'statut': credit ? StatutSession.credit.name : StatutSession.payee.name,
       'fermeture': Timestamp.now(),
     });
     if (s.idTable != null) {
       b.update(db.tables.doc(s.idTable), {'statut': StatutTable.libre.name, 'idSession': null});
     }
+  }
+
+  /// Fermeture manuelle d'une table qui n'a plus rien à facturer ni à
+  /// encaisser : tous les articles annulés, ou tout déjà facturé et réglé.
+  /// Sans cela, la table resterait bloquée à la caisse et en salle.
+  Future<void> fermerTableSoldee(Acteur caissier, SessionTable session) async {
+    final s = SessionTable.fromDoc(await db.sessions.doc(session.id).get());
+    if (!s.enCours) return;
+    final lignes = await lignesSession(s.id);
+    if (lignes.any((l) => !l.annulee && l.idFacture == null)) {
+      throw ErreurMetier('Il reste des articles à facturer');
+    }
+    final fact = await db.factures.where('idSession', isEqualTo: s.id).get();
+    if (fact.docs.any((d) => d.data()['statut'] == StatutFacture.emise.name)) {
+      throw ErreurMetier('Une facture reste à encaisser');
+    }
+    final credit = fact.docs.any((d) => d.data()['statut'] == StatutFacture.credit.name);
+    final b = db.fs.batch();
+    _clore(b, s, credit: credit);
+    db.audit(
+      b,
+      caissier,
+      'fermeture_table',
+      'Table ${s.numeroTable} fermée sans reste à payer'
+          '${fact.docs.isEmpty ? ' (tous les articles annulés)' : ''}',
+    );
+    await db.envoyerSansBloquer(b);
   }
 
   /// Moyen de paiement d'une facture réglée (lu dans le journal des

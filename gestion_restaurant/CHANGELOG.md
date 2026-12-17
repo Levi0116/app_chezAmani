@@ -2,6 +2,13 @@
 
 Format : `majeure.mineure.correctif` (section 9.1 du cahier des charges). La version de l'application est dans `pubspec.yaml` ; la version proposée aux appareils se règle dans `serveur/.env` (`VERSION_DERNIERE`, `VERSION_MINIMALE`).
 
+## 2.3.2 — Tables bloquées à la caisse
+
+- **Correctif** : une table dont **tous les articles ont été annulés** (0 F) restait bloquée à la caisse (« Addition demandée » ou « En cours ») sans aucun bouton. La caisse affiche maintenant **« Fermer la table »** dès qu'il ne reste rien à facturer ni à encaisser ; la table redevient libre en salle. La fermeture est notée dans le journal d'audit.
+- **Correctif** : une table **facturée en plusieurs fois** (partage par article) ou dont le reste a été annulé après une facture partielle ne se libérait pas après le paiement. Elle se libère maintenant automatiquement dès que toutes ses factures sont réglées et qu'il ne reste plus d'article à facturer.
+- Les tables déjà bloquées (comme celles du 16/12) se débloquent avec le nouveau bouton « Fermer la table ».
+- Seule l'application LWS est à remplacer (serveur inchangé).
+
 ## 2.3.1 — Zones et tables : modifier, déplacer, supprimer
 
 - **Zones** (menu des trois points) : renommer, monter / descendre (ordre d'affichage), supprimer. À la suppression, les tables de la zone sont **déplacées vers une autre zone** ou **supprimées avec elle**.
