@@ -17,6 +17,7 @@ import '../../widgets/commun.dart';
 import 'commun_caisse.dart';
 import 'factures_ardoises.dart';
 import 'journee_caisse.dart';
+import 'paiements.dart';
 import 'tables_ouvertes.dart';
 
 /// ============================================================================
@@ -36,7 +37,7 @@ class EcranCaisse extends ConsumerStatefulWidget {
   ConsumerState<EcranCaisse> createState() => _EcranCaisseState();
 }
 
-enum _Section { tables, factures, ardoises, journee }
+enum _Section { tables, factures, paiements, ardoises, journee }
 
 class _EcranCaisseState extends ConsumerState<EcranCaisse> {
   _Section _section = _Section.tables;
@@ -145,6 +146,7 @@ class _EcranCaisseState extends ConsumerState<EcranCaisse> {
     final corps = switch (_section) {
       _Section.tables => VueTablesOuvertes(selection: _selection, onSelection: (id) => setState(() => _selection = id)),
       _Section.factures => const VueFacturesDuJour(),
+      _Section.paiements => const VuePaiements(),
       _Section.ardoises => const VueArdoises(),
       _Section.journee => const VueJournee(),
     };
@@ -394,6 +396,7 @@ class _Selecteur extends ConsumerWidget {
       items: [
         ItemSection(_Section.tables, Icons.table_restaurant_rounded, 'Tables', sessions.length),
         ItemSection(_Section.factures, Icons.receipt_long_rounded, 'Factures', factures.length),
+        ItemSection(_Section.paiements, Icons.account_balance_wallet_rounded, 'Paiements'),
         ItemSection(_Section.ardoises, Icons.menu_book_rounded, 'Ardoises', ardoises),
         ItemSection(_Section.journee, journeeOuverte ? Icons.lock_open_rounded : Icons.lock_rounded, 'Journée'),
       ],

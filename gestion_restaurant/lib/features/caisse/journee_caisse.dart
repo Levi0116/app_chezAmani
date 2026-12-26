@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../core/paiements.dart';
 import '../../models/modeles.dart';
 import '../../services/ticket.dart';
 import '../../state/providers.dart';
@@ -11,6 +12,7 @@ import '../../theme/identite.dart';
 import '../../widgets/commun.dart';
 import 'commun_caisse.dart';
 import 'comptage.dart';
+import 'paiements.dart';
 
 /// Ouverture et clôture de caisse (section 3.2) + historique des écarts.
 class VueJournee extends ConsumerWidget {
@@ -123,6 +125,11 @@ class _JourneeOuverte extends ConsumerWidget {
     final p = context.pal;
     final j = journee;
     final theorique = j.fond + j.totalEspeces;
+    final parMode = totauxParMode(
+      (ref.watch(encaissementsDepuisProvider(debutJour(j.ouverture))).value ?? const <Encaissement>[]).where(
+        (e) => e.idJournee == j.id,
+      ),
+    );
     return PanneauCaisse(
       padding: const EdgeInsets.all(22),
       child: Column(
@@ -152,7 +159,15 @@ class _JourneeOuverte extends ConsumerWidget {
                 icone: Icons.trending_up_rounded,
                 couleur: p.libre,
               ),
-              if (j.totalHorsEspeces > 0)
+              // Détail par moyen de paiement (espèces, Wave, Orange Money…).
+              for (final m in parMode.utilises)
+                _Bloc(
+                  titre: 'dont ${m.mode.libelle}',
+                  valeur: m.montant,
+                  icone: iconeMode(m.mode),
+                  couleur: couleurMode(m.mode),
+                ),
+              if (parMode.nombre == 0 && j.totalHorsEspeces > 0)
                 _Bloc(
                   titre: 'dont Mobile Money / carte',
                   valeur: j.totalHorsEspeces,
@@ -229,9 +244,9 @@ class _JourneeOuverte extends ConsumerWidget {
       ecart == 0 ? 'JUSTE' : (ecart < 0 ? 'MANQUE' : 'EXCÉDENT'),
       couleur: ecart == 0 ? identite.tableLibre : (ecart < 0 ? identite.erreur : identite.tableOccupee),
     );
-    final nb = (await db.encaissements.where('idJournee', isEqualTo: journee.id).get()).docs.length;
+    final enc = (await db.encaissements.where('idJournee', isEqualTo: journee.id).get()).docs.map(Encaissement.fromDoc);
     if (resto != null && context.mounted) {
-      await imprimer(context, ticketCloture(resto, cloturee, nbFactures: nb));
+      await imprimer(context, ticketCloture(resto, cloturee, nbFactures: enc.length, parMode: totauxParMode(enc)));
     }
   }
 }

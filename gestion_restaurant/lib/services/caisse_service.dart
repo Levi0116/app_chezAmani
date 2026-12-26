@@ -184,6 +184,7 @@ class CaisseService {
       'type': 'facture',
       'idFacture': facture.id,
       'numeroFacture': facture.numero,
+      'numeroTable': facture.numeroTable,
       'montant': facture.total,
       'montantRecu': montantRecu,
       'monnaieRendue': monnaie,

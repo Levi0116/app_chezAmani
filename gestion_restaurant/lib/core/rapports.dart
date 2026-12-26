@@ -1,4 +1,5 @@
 import '../models/modeles.dart';
+import 'paiements.dart';
 
 /// Période d'un rapport (section 5.3) : jour, semaine (lundi → dimanche) ou mois.
 enum TypePeriode { jour, semaine, mois }
@@ -62,6 +63,11 @@ class Rapport {
   final List<PerfServeuse> serveuses;
   final List<Article> nonVendus;
 
+  /// Paiements de la période (factures et remboursements d'ardoises), le
+  /// plus récent d'abord, et leurs totaux par moyen de paiement.
+  final List<Encaissement> paiements;
+  final TotauxModes parMode;
+
   const Rapport({
     required this.periode,
     required this.chiffreAffaires,
@@ -77,6 +83,8 @@ class Rapport {
     required this.ventesParHeure,
     required this.serveuses,
     required this.nonVendus,
+    this.paiements = const [],
+    this.parMode = const TotauxModes([]),
   });
 
   int get ventesNettes => chiffreAffaires - avoirs;
@@ -105,6 +113,7 @@ Rapport calculerRapport({
   List<({String categorie, int montant, DateTime date})> depenses = const [],
   List<({String demandeur, DateTime date})> annulations = const [],
   Map<String, String> nomsCategories = const {},
+  List<Encaissement> encaissements = const [],
 }) {
   final parId = {for (final a in articles) a.id: a};
   int coutUnitaire(String idArticle) {
@@ -153,6 +162,8 @@ Rapport calculerRapport({
   for (final d in depenses.where((d) => periode.contient(d.date))) {
     dep[d.categorie] = (dep[d.categorie] ?? 0) + d.montant;
   }
+  final paiements = encaissements.where((e) => periode.contient(e.date)).toList()
+    ..sort((a, b) => b.date.compareTo(a.date));
   final listeVentes = ventes.values.toList()..sort((a, b) => b.montant.compareTo(a.montant));
   return Rapport(
     periode: periode,
@@ -169,5 +180,7 @@ Rapport calculerRapport({
     ventesParHeure: heures,
     serveuses: serveuses.values.toList()..sort((a, b) => b.montant.compareTo(a.montant)),
     nonVendus: articles.where((a) => a.auMenu && !ventes.containsKey(a.id)).toList(),
+    paiements: paiements,
+    parMode: totauxParMode(paiements),
   );
 }

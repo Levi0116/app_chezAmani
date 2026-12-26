@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../core/paiements.dart';
 import '../../core/rapports.dart';
 import '../../models/modeles.dart';
+import '../../features/caisse/paiements.dart' show couleurMode, iconeMode;
 import '../../services/export_rapport.dart';
 import '../../services/impression/impression.dart';
 import '../../services/impression/telechargement.dart';
@@ -49,6 +51,10 @@ final rapportProvider = FutureProvider.autoDispose.family<(Rapport, Rapport), Cl
       if (d.data()['type'] == TypeValidation.annulation.name)
         (demandeur: d.data()['demandeur'] as String? ?? '', date: date(d.data(), 'heureAppareil')),
   ];
+  final encaissements = [
+    for (final d in (await db.encaissements.where('heureAppareil', isGreaterThanOrEqualTo: debut).get()).docs)
+      Encaissement.fromDoc(d),
+  ];
   Rapport calc(Periode per) => calculerRapport(
     periode: per,
     factures: factures,
@@ -58,6 +64,7 @@ final rapportProvider = FutureProvider.autoDispose.family<(Rapport, Rapport), Cl
     avoirs: avoirs,
     annulations: annulations,
     nomsCategories: categories,
+    encaissements: encaissements,
   );
   return (calc(p), calc(prec));
 });
@@ -273,6 +280,11 @@ class _Contenu extends StatelessWidget {
               ],
             );
           },
+        ),
+        _Carte(
+          titre: 'Paiements par mode',
+          sousTitre: 'Combien a été payé en espèces, par Wave, Orange Money… (factures et remboursements d’ardoises)',
+          child: _ParMode(r.parMode, p.parMode, nomPrec),
         ),
         _Carte(titre: 'Du chiffre d’affaires au bénéfice', child: _Cascade(r)),
         _Carte(
@@ -636,6 +648,102 @@ class _BarresHorizontales extends StatelessWidget {
           ),
       ],
     );
+  }
+}
+
+/// Montant encaissé par moyen de paiement, avec sa part et l'évolution.
+class _ParMode extends StatelessWidget {
+  final TotauxModes actuel;
+  final TotauxModes precedent;
+  final String nomPrec;
+  const _ParMode(this.actuel, this.precedent, this.nomPrec);
+
+  @override
+  Widget build(BuildContext context) {
+    final utilises = actuel.utilises;
+    if (utilises.isEmpty) return const _Vide();
+    final discret = TextStyle(fontSize: 12, color: identite.texte.withValues(alpha: 0.6));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, m) in utilises.indexed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(iconeMode(m.mode), size: 20, color: couleurMode(m.mode)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(m.mode.libelle, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                    ),
+                    Text(fcfa(m.montant), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: actuel.part(m)),
+                  duration: duree(context, 650 + i * 50),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, v, _) => ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: v,
+                      minHeight: 10,
+                      color: couleurMode(m.mode),
+                      backgroundColor: identite.texte.withValues(alpha: 0.06),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${m.nombre} paiement(s) · ${(actuel.part(m) * 100).round()} % du total'
+                  '${_evo(m.montant, precedent.modes.isEmpty ? 0 : precedent.de(m.mode).montant)}',
+                  style: discret,
+                ),
+              ],
+            ),
+          ),
+        Container(
+          margin: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.only(top: 8),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: identite.texte.withValues(alpha: 0.2))),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Total encaissé · ${actuel.nombre} paiement(s)',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+              ),
+              Text(
+                fcfa(actuel.total),
+                style: TextStyle(fontFamily: identite.policeTitres, fontWeight: FontWeight.w800, fontSize: 19),
+              ),
+            ],
+          ),
+        ),
+        if (actuel.horsEspeces > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'dont ${fcfa(actuel.total - actuel.horsEspeces)} en espèces (dans la caisse) et '
+              '${fcfa(actuel.horsEspeces)} hors espèces (Mobile Money, carte).',
+              style: discret,
+            ),
+          ),
+      ],
+    );
+  }
+
+  String _evo(int a, int b) {
+    final e = evolution(a, b);
+    if (e == null) return '';
+    return ' · ${e >= 0 ? '+' : ''}${e.toStringAsFixed(0)} % vs $nomPrec';
   }
 }
 

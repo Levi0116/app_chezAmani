@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../core/paiements.dart';
 import '../donnees/base.dart';
+import '../models/modeles.dart' show Encaissement;
 import '../theme/identite.dart';
 import 'db.dart';
 
@@ -50,6 +52,7 @@ const _libellesStatut = {
   'emise': 'À encaisser',
   'payee': 'Payée',
   'ardoise': 'À crédit',
+  'credit': 'À crédit',
   'annulee': 'Annulée',
   'en_attente': 'En attente',
   'validee': 'Validée',
@@ -100,11 +103,17 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
   final appareils = await _lire(db.appareils);
 
   // --- Calculs
-  final vendues = factures.where((f) => f['statut'] == 'payee' || f['statut'] == 'ardoise').toList();
+  // Factures à crédit : statut « credit » (« ardoise » dans les toutes premières versions).
+  bool aCredit(Map<String, dynamic> f) => f['statut'] == 'credit' || f['statut'] == 'ardoise';
+  final vendues = factures.where((f) => f['statut'] == 'payee' || aCredit(f)).toList();
   final ca = vendues.fold<int>(0, (s, f) => s + _i(f['total']));
   final encaisse = factures.where((f) => f['statut'] == 'payee').fold<int>(0, (s, f) => s + _i(f['total']));
-  final credit = factures.where((f) => f['statut'] == 'ardoise').fold<int>(0, (s, f) => s + _i(f['total']));
-  final totalAvoirs = avoirs.fold<int>(0, (s, a) => s + _i(a['montant']));
+  final credit = factures.where(aCredit).fold<int>(0, (s, f) => s + _i(f['total']));
+  // Les avoirs sont enregistrés en négatif : on additionne leur valeur absolue.
+  final totalAvoirs = avoirs.fold<int>(0, (s, a) => s + _i(a['montant']).abs());
+  final paiements = [for (final e in encaissements) Encaissement.depuisMap(e['_id'] as String, e)];
+  final parMode = totauxParMode(paiements);
+  final modeDeFacture = {for (final e in paiements) if (e.idFacture.isNotEmpty) e.idFacture: e.mode.libelle};
   final totalDepenses = depenses.fold<int>(0, (s, d) => s + _i(d['montant']));
   final couverts = sessions.fold<int>(0, (s, x) => s + _i(x['couverts']));
 
@@ -294,6 +303,13 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
           ('Journées de caisse', _n(journees.length)),
           ('Mouvements de stock', _n(mouvements.length)),
         ]),
+        pw.SizedBox(height: 8),
+        pw.Text('Encaissements par mode de paiement', style: pw.TextStyle(font: gras, fontSize: 10, color: vert)),
+        pw.SizedBox(height: 4),
+        indicateurs([
+          for (final m in parMode.utilises) ('${m.mode.libelle} (${m.nombre})', _f(m.montant)),
+          ('Total encaissé (${parMode.nombre})', _f(parMode.total)),
+        ]),
 
         // 2. Serveuses
         titre('2. Service des serveuses', 'Tables ouvertes, couverts, factures et chiffre d’affaires par serveuse'),
@@ -323,7 +339,7 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
         // 4. Factures
         titre('4. Factures', '${factures.length} facture(s) sur la période, avec le détail des articles'),
         tableau(
-          ['N°', 'Date', 'Table', 'Serveuse', 'Caissier', 'Statut', 'Total', 'Reçu', 'Rendu'],
+          ['N°', 'Date', 'Table', 'Serveuse', 'Caissier', 'Statut', 'Paiement', 'Total', 'Reçu', 'Rendu'],
           [
             for (final f in factures)
               [
@@ -333,12 +349,13 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
                 _t(f['nomServeuse']),
                 _t(f['nomCaissier']),
                 _statut(f['statut']),
+                modeDeFacture[f['_id']] ?? '',
                 _f(_i(f['total'])),
                 _i(f['montantRecu']) == 0 ? '' : _f(_i(f['montantRecu'])),
                 _i(f['monnaieRendue']) == 0 ? '' : _f(_i(f['monnaieRendue'])),
               ],
           ],
-          alignements: {6: droite, 7: droite, 8: droite},
+          alignements: {7: droite, 8: droite, 9: droite},
         ),
         if (factures.isNotEmpty) ...[
           pw.SizedBox(height: 8),
@@ -366,7 +383,7 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
         ],
 
         // 5. Caisse
-        titre('5. Caisse', 'Ouvertures et clôtures (comptage) puis tous les encaissements'),
+        titre('5. Caisse', 'Ouvertures et clôtures (comptage), totaux par mode de paiement puis tous les encaissements'),
         tableau(
           ['Ouverture', 'Clôture', 'Caissier', 'Fond', 'Encaissé', 'Théorique', 'Compté', 'Écart'],
           [
@@ -386,20 +403,32 @@ Future<List<int>> rapportCompletPdf(RestoDb db, PeriodeRapport periode, {String 
         ),
         pw.SizedBox(height: 8),
         tableau(
-          ['Date', 'Type', 'Facture / client', 'Caissier', 'Montant', 'Reçu', 'Rendu'],
+          ['Moyen de paiement', 'Nombre', 'Montant', 'Part'],
           [
-            for (final e in encaissements)
+            for (final m in parMode.utilises)
+              [m.mode.libelle, _n(m.nombre), _f(m.montant), '${(parMode.part(m) * 100).round()} %'],
+            ['Total encaissé', _n(parMode.nombre), _f(parMode.total), ''],
+          ],
+          alignements: {1: droite, 2: droite, 3: droite},
+        ),
+        pw.SizedBox(height: 8),
+        tableau(
+          ['Date', 'Type', 'Facture / client', 'Caissier', 'Mode', 'Référence', 'Montant', 'Reçu', 'Rendu'],
+          [
+            for (final e in paiements)
               [
-                _dh(_dateDe(e, ['heureAppareil', 'creeLe'])),
-                _t(e['type']).isEmpty ? 'facture' : _t(e['type']),
-                [_t(e['numeroFacture']), _t(e['client'])].where((x) => x.isNotEmpty).join(' · '),
-                _t(e['caissier']),
-                _f(_i(e['montant'])),
-                _i(e['montantRecu']) == 0 ? '' : _f(_i(e['montantRecu'])),
-                _i(e['monnaieRendue']) == 0 ? '' : _f(_i(e['monnaieRendue'])),
+                _dh(e.date),
+                e.estRemboursementArdoise ? 'ardoise' : 'facture',
+                e.objet,
+                e.caissier,
+                e.mode.libelle,
+                e.reference,
+                _f(e.montant),
+                e.montantRecu == 0 ? '' : _f(e.montantRecu),
+                e.monnaieRendue == 0 ? '' : _f(e.monnaieRendue),
               ],
           ],
-          alignements: {4: droite, 5: droite, 6: droite},
+          alignements: {6: droite, 7: droite, 8: droite},
         ),
 
         // 6. Ardoises, avoirs, dépenses

@@ -166,6 +166,16 @@ final facturesDepuisProvider = StreamProvider.family<List<Facture>, DateTime>(
       .map((q) => _docs(q, Facture.fromDoc)..sort((a, b) => b.numero.compareTo(a.numero))),
 );
 
+/// Journal des encaissements depuis une date, le plus récent d'abord.
+final encaissementsDepuisProvider = StreamProvider.family<List<Encaissement>, DateTime>(
+  (ref, depuis) => ref
+      .watch(dbProvider)
+      .encaissements
+      .where('heureAppareil', isGreaterThanOrEqualTo: Timestamp.fromDate(depuis))
+      .snapshots()
+      .map((q) => _docs(q, Encaissement.fromDoc)..sort((a, b) => b.date.compareTo(a.date))),
+);
+
 final journeeOuverteProvider = StreamProvider<JourneeCaisse?>(
   (ref) => ref
       .watch(dbProvider)

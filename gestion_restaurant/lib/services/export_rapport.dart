@@ -38,6 +38,43 @@ List<int> rapportExcel(Restaurant resto, Rapport r, Rapport precedent) {
     synth.appendRow([t(lib), n(a), n(b)]);
   }
 
+  final pay = x['Paiements'];
+  pay.appendRow([t('Moyen de paiement'), t('Nombre'), t('Montant (F)'), t('Part'), t('Période précédente (F)')]);
+  for (final m in r.parMode.modes) {
+    if (m.nombre == 0 && (precedent.parMode.modes.isEmpty || precedent.parMode.de(m.mode).nombre == 0)) continue;
+    pay.appendRow([
+      t(m.mode.libelle),
+      n(m.nombre),
+      n(m.montant),
+      t('${(r.parMode.part(m) * 100).round()} %'),
+      n(precedent.parMode.modes.isEmpty ? 0 : precedent.parMode.de(m.mode).montant),
+    ]);
+  }
+  pay.appendRow([t('Total'), n(r.parMode.nombre), n(r.parMode.total)]);
+  pay.appendRow([]);
+  pay.appendRow([
+    t('Date'),
+    t('Type'),
+    t('Facture / client'),
+    t('Table'),
+    t('Moyen de paiement'),
+    t('Référence'),
+    t('Montant (F)'),
+    t('Caissier'),
+  ]);
+  for (final e in r.paiements) {
+    pay.appendRow([
+      t(dateHeure(e.date)),
+      t(e.estRemboursementArdoise ? 'Remboursement d’ardoise' : 'Facture'),
+      t(e.objet),
+      t(e.numeroTable),
+      t(e.mode.libelle),
+      t(e.reference),
+      n(e.montant),
+      t(e.caissier),
+    ]);
+  }
+
   final art = x['Articles'];
   art.appendRow([t('Article'), t('Quantité'), t('Ventes (F)'), t('Coût (F)'), t('Marge (F)'), t('Taux de marge')]);
   for (final v in r.articles) {
@@ -124,6 +161,23 @@ th { background: #f6f1ea; } td.n, th.n { text-align: right; white-space: nowrap;
     sb.write('<div>${_e(lib)}<b>$val</b>${evo(a, b)} vs période précédente</div>');
   }
   sb.write('</div>');
+  if (r.parMode.nombre > 0) {
+    sb.write(
+      '<h2>Paiements par mode</h2><table><tr><th>Moyen de paiement</th><th class="n">Nombre</th>'
+      '<th class="n">Montant</th><th class="n">Part</th><th class="n">vs période précédente</th></tr>',
+    );
+    for (final m in r.parMode.utilises) {
+      final avant = precedent.parMode.modes.isEmpty ? 0 : precedent.parMode.de(m.mode).montant;
+      sb.write(
+        '<tr><td>${_e(m.mode.libelle)}</td><td class="n">${m.nombre}</td><td class="n">${fcfa(m.montant)}</td>'
+        '<td class="n">${(r.parMode.part(m) * 100).round()} %</td><td class="n">${evo(m.montant, avant)}</td></tr>',
+      );
+    }
+    sb.write(
+      '<tr><th>Total encaissé</th><th class="n">${r.parMode.nombre}</th><th class="n">${fcfa(r.parMode.total)}</th>'
+      '<th></th><th></th></tr></table>',
+    );
+  }
   sb.write(
     '<h2>Ventes par article</h2><table><tr><th>Article</th><th class="n">Qté</th><th class="n">Ventes</th>'
     '<th class="n">Coût</th><th class="n">Marge</th></tr>',

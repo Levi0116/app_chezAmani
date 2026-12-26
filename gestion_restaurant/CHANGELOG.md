@@ -2,6 +2,27 @@
 
 Format : `majeure.mineure.correctif` (section 9.1 du cahier des charges). La version de l'application est dans `pubspec.yaml` ; la version proposée aux appareils se règle dans `serveur/.env` (`VERSION_DERNIERE`, `VERSION_MINIMALE`).
 
+## 2.4.0 — Paiements par mode (espèces, Wave, Orange Money…)
+
+### Caisse
+- Nouvel onglet **Paiements** : historique de tous les paiements (factures et remboursements d'ardoises) avec l'heure, la facture, la table, le caissier, le **mode de paiement** et la référence de la transaction.
+- Période au choix : aujourd'hui, hier, 7 derniers jours, ce mois.
+- **Total par mode** (montant, nombre de paiements, part du total) et **filtre par mode** : « Wave · 2 » n'affiche que les paiements Wave et leur total.
+- **Journée** : le détail par mode remplace la ligne « dont Mobile Money / carte ». Le ticket de clôture imprime aussi ce détail.
+
+### Rapports (jour / semaine / mois)
+- Nouvelle carte **Paiements par mode** : combien a été payé en espèces, par Wave, Orange Money, Moov Money et carte, avec la part de chaque mode et l'évolution par rapport à la période précédente.
+- Export **Excel** : nouvelle feuille « Paiements » (totaux par mode + liste détaillée). Export **PDF** : nouvelle section « Paiements par mode ».
+
+### Rapport complet (PDF)
+- Synthèse : encaissements par mode de paiement.
+- Factures : nouvelle colonne **Paiement**.
+- Caisse : tableau des totaux par mode, colonnes **Mode** et **Référence** dans la liste des encaissements.
+- **Correctifs** : les ventes à crédit (ardoises) n'étaient pas comptées dans le chiffre d'affaires du rapport complet, et les avoirs étaient ajoutés au résultat au lieu d'être retirés.
+
+- Les remboursements d'ardoise sont comptés en espèces (comme dans le comptage de la caisse).
+- Seule l'application LWS est à remplacer (serveur inchangé). Les paiements déjà enregistrés apparaissent avec leur mode.
+
 ## 2.3.2 — Tables bloquées à la caisse
 
 - **Correctif** : une table dont **tous les articles ont été annulés** (0 F) restait bloquée à la caisse (« Addition demandée » ou « En cours ») sans aucun bouton. La caisse affiche maintenant **« Fermer la table »** dès qu'il ne reste rien à facturer ni à encaisser ; la table redevient libre en salle. La fermeture est notée dans le journal d'audit.

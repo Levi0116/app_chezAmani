@@ -1,5 +1,6 @@
 import '../core/calculs.dart';
 import '../core/format.dart';
+import '../core/paiements.dart';
 import '../models/modeles.dart';
 
 /// Ticket thermique 80 mm (section 4.5) : mis en page en HTML avec
@@ -202,7 +203,9 @@ String ticketTest(Restaurant r) {
 }
 
 /// Rapport de clôture de caisse.
-String ticketCloture(Restaurant r, JourneeCaisse j, {required int nbFactures}) {
+///
+/// [parMode] détaille les encaissements par moyen de paiement.
+String ticketCloture(Restaurant r, JourneeCaisse j, {required int nbFactures, TotauxModes? parMode}) {
   final sb = StringBuffer(_entete(r));
   sb.write('<div class="c b">CLÔTURE DE CAISSE</div>');
   sb.write('<div>Ouverture : ${dateHeure(j.ouverture)}</div>');
@@ -210,8 +213,12 @@ String ticketCloture(Restaurant r, JourneeCaisse j, {required int nbFactures}) {
   sb.write('<div>Caissier : ${_e(j.caissier)}</div><hr><table>');
   sb.write('<tr><td>Fond de caisse</td><td class="r">${fcfa(j.fond)}</td></tr>');
   sb.write('<tr><td>Encaissements ($nbFactures)</td><td class="r">${fcfa(j.totalEncaisse)}</td></tr>');
+  final modes = parMode?.utilises ?? const <TotalMode>[];
+  for (final m in modes) {
+    sb.write('<tr><td>&nbsp;&nbsp;${_e(m.mode.libelle)} (${m.nombre})</td><td class="r">${fcfa(m.montant)}</td></tr>');
+  }
   if (j.totalHorsEspeces > 0) {
-    sb.write('<tr><td>dont Mobile Money / carte</td><td class="r">-${fcfa(j.totalHorsEspeces)}</td></tr>');
+    sb.write('<tr><td>Hors espèces (pas en caisse)</td><td class="r">-${fcfa(j.totalHorsEspeces)}</td></tr>');
   }
   sb.write('<tr class="b"><td>Espèces attendues</td><td class="r">${fcfa(j.totalTheorique)}</td></tr>');
   sb.write('<tr><td>Argent compté</td><td class="r">${fcfa(j.totalCompte ?? 0)}</td></tr>');

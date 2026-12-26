@@ -610,6 +610,68 @@ class MouvementStock {
   }
 }
 
+/// Entrée du journal des encaissements : paiement d'une facture ou
+/// remboursement d'une ardoise, avec son moyen de paiement.
+class Encaissement {
+  final String id;
+  final DateTime date;
+
+  /// `facture` ou `remboursement_ardoise`.
+  final String type;
+  final ModePaiement mode;
+  final int montant;
+  final int montantRecu;
+  final int monnaieRendue;
+  final String reference;
+  final String numeroFacture;
+  final String idFacture;
+  final String numeroTable;
+  final String client;
+  final String caissier;
+  final String idJournee;
+  const Encaissement({
+    required this.id,
+    required this.date,
+    required this.type,
+    required this.mode,
+    required this.montant,
+    this.montantRecu = 0,
+    this.monnaieRendue = 0,
+    this.reference = '',
+    this.numeroFacture = '',
+    this.idFacture = '',
+    this.numeroTable = '',
+    this.client = '',
+    this.caissier = '',
+    this.idJournee = '',
+  });
+
+  bool get estRemboursementArdoise => type == 'remboursement_ardoise';
+
+  /// Ce que le paiement règle : « FAC-2026-000063 » ou « Ardoise · Koné ».
+  String get objet => estRemboursementArdoise ? 'Ardoise · $client' : numeroFacture;
+
+  factory Encaissement.depuisMap(String id, Map<String, dynamic> m) => Encaissement(
+    id: id,
+    date: _date(m['heureAppareil'] ?? m['creeLe']),
+    type: m['type'] as String? ?? 'facture',
+    // Les remboursements d'ardoise antérieurs n'avaient pas de mode : espèces.
+    mode: ModePaiement.depuis(m['modePaiement']),
+    montant: _int(m['montant']),
+    montantRecu: _int(m['montantRecu']),
+    monnaieRendue: _int(m['monnaieRendue']),
+    reference: m['referencePaiement'] as String? ?? '',
+    numeroFacture: m['numeroFacture'] as String? ?? '',
+    idFacture: m['idFacture'] as String? ?? '',
+    numeroTable: m['numeroTable'] as String? ?? '',
+    client: m['client'] as String? ?? '',
+    caissier: m['caissier'] as String? ?? '',
+    idJournee: m['idJournee'] as String? ?? '',
+  );
+
+  factory Encaissement.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) => Encaissement.depuisMap(d.id, d.data()!);
+}
+
 class JourneeCaisse {
   final String id;
   final DateTime ouverture;
